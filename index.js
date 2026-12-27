@@ -94,7 +94,7 @@ async function initDb() {
   ]);
   dbReady = true;
 }
-const DEFAULTS = { antiSpam: true, antiLink: false, antiInvite: true, antiRaid: true, raidLimit: 8, raidAction: 'timeout', level: true, nsfw: false, staff: [], shop: [] };
+const DEFAULTS = { antiSpam: true, antiLink: false, antiInvite: true, antiRaid: true, raidLimit: 8, raidAction: 'timeout', level: true, nsfw: false, staff: [], shop: [], swear: false, swearWords: [], caps: false, emojiSpam: false, minAge: 0, antiNuke: false };
 const cache = new Map();
 async function cfg(g) {
   if (!cache.has(g)) cache.set(g, { ...DEFAULTS, ...(await col('guilds').findOne({ g })) });
@@ -705,14 +705,15 @@ cmd('muzik', 'Müzik sistemi', (d) => {
 });
 
 const CATEGORIES = {
-  '🛡️ Moderasyon': ['ban', 'unban', 'kick', 'timeout', 'warn', 'clear', 'yavasmod', 'kilit', 'raid-kapat'],
-  '⚙️ Yönetim': ['ayar', 'yetkili', 'ticket-panel', 'cekilis', 'tepkirol', 'ozelkomut'],
+  '🔒 Güvenlik': ['guvenlik', 'kufurengel', 'spamengel', 'linkengel', 'davetengel', 'capsengel', 'emojiengel', 'antinuke', 'hesapyasi'],
+  '🛡️ Moderasyon': ['ban', 'unban', 'kick', 'timeout', 'warn', 'clear', 'yavasmod', 'kilit', 'raid-kapat', 'rol', 'nick'],
+  '⚙️ Yönetim': ['ayar', 'yetkili', 'ticket-panel', 'cekilis', 'tepkirol', 'ozelkomut', 'duyuru'],
   '💰 Ekonomi & Seviye': ['bakiye', 'gunluk', 'haftalik', 'calis', 'balik', 'maden', 'avlan', 'dilen', 'yatir', 'cek', 'transfer', 'bahis', 'slot', 'market', 'seviye', 'siralama', 'rep'],
-  '🎮 Eğlence': ['zar', 'yazitura', '8top', 'saka', 'tkm', 'sec', 'duello', 'ask-olc', 'sans-olc', 'havali-olc', 'enerji-olc', 'yetiskin'],
+  '🎮 Eğlence': ['zar', 'yazitura', '8top', 'saka', 'tkm', 'sec', 'duello', 'ask-olc', 'sans-olc', 'havali-olc', 'enerji-olc', 'sayitahmin', 'rulet', 'yetiskin'],
   '📜 İçerik': ['soz', 'bilgi', 'tavsiye', 'iltifat', 'fal', 'motivasyon', 'bilmece', 'hangisi'],
   '🤝 Etkileşim': ['saril', 'tokat', 'cak', 'durt', 'alkisla', 'selam', 'cay', 'kahve'],
   '🔤 Araçlar': ['ters', 'buyuk', 'kucuk', 'aralikli', 'emojiyazi', 'say-kelime', 'hesapla'],
-  'ℹ️ Bilgi & Topluluk': ['yardim', 'ping', 'botbilgi', 'davet', 'saat', 'avatar', 'kullanici', 'sunucu', 'sunucu-resmi', 'uye-sayisi', 'roller', 'afk', 'hatirlat', 'anket', 'oneri'],
+  'ℹ️ Bilgi & Topluluk': ['yardim', 'ping', 'botbilgi', 'davet', 'saat', 'avatar', 'kullanici', 'sunucu', 'sunucu-resmi', 'uye-sayisi', 'roller', 'rol-bilgi', 'kanal-bilgi', 'afk', 'hatirlat', 'anket', 'oneri'],
   '🎵 Müzik': ['muzik'],
 };
 cmd('yardim', 'Komut listesi', null, (i) => {
@@ -753,12 +754,12 @@ cmd('ping', 'Bot gecikmesi', null, (i) => say(i, `🏓 ${Math.max(0, Math.round(
 
 /* ───────────── Özel komutlar ───────────── */
 cmd('ozelkomut', 'Sunucuya özel N! komutları', (d) => {
-  sub(d, 'ekle', 'Özel komut ekle', opts(opt('String', 'ad', 'Komut adı', true, (o) => o.setMaxLength(30)), opt('String', 'cevap', 'Botun cevabı', true, (o) => o.setMaxLength(1500))));
+  sub(d, 'ekle', 'Özel komut ekle', opts(opt('String', 'ad', 'Komut adı', true, (o) => o.setMaxLength(30)), opt('String', 'cevap', 'Botun cevabı', true, (o) => o.setMaxLength(1500)), opt('Boolean', 'onek', 'N! gereksin mi? (varsayılan: evet)', false)));
   sub(d, 'sil', 'Özel komut sil', opt('String', 'ad', 'Komut adı'));
   sub(d, 'liste', 'Özel komutlar');
 }, async (i) => {
   const s = i.options.getSubcommand(), list = (await cfg(i.guildId)).custom || [];
-  if (s === 'liste') return show(i, '🧩 Özel komutlar', list.map((x) => `N!${x.name}`).join('\n') || 'Henüz yok.');
+  if (s === 'liste') return show(i, '🧩 Özel komutlar', list.map((x) => (x.prefix === false ? `${x.name} (N! yok)` : `N!${x.name}`)).join('\n') || 'Henüz yok.');
   await need(i, P.ManageGuild);
   const name = plain(i.options.getString('ad').trim());
   if (s === 'sil') {
@@ -768,9 +769,10 @@ cmd('ozelkomut', 'Sunucuya özel N! komutları', (d) => {
     if (!/^[a-z0-9-]+$/.test(name)) fail('Ad yalnızca harf, rakam ve tire içerebilir (boşluksuz).');
     if (commands.has(name) || list.some((x) => x.name === name)) fail('Bu ad zaten kullanılıyor.');
     if (list.length >= 25) fail('En fazla 25 özel komut olabilir.');
-    await setCfg(i.guildId, { $push: { custom: { name, reply: i.options.getString('cevap') } } });
+    await setCfg(i.guildId, { $push: { custom: { name, reply: i.options.getString('cevap'), prefix: i.options.getBoolean('onek') ?? true } } });
   }
-  await say(i, `✅ **N!${name}** ${s === 'sil' ? 'silindi' : 'eklendi'}.`);
+  const shown = (s === 'sil' ? list.find((x) => x.name === name).prefix : i.options.getBoolean('onek')) === false ? name : `N!${name}`;
+  await say(i, `✅ **${shown}** ${s === 'sil' ? 'silindi' : 'eklendi'}.`);
 });
 
 /* ───────────── Ek komut paketi ───────────── */
@@ -852,11 +854,103 @@ quick('botbilgi', '🤖 Bot Bilgisi', 'Bot istatistikleri', null, (i) => say(i, 
 quick('davet', '🔗 Davet', 'Botu davet etme bağlantısı', null, (i) => say(i, `[Botu sunucuna ekle](https://discord.com/oauth2/authorize?client_id=${client.user.id}&scope=bot+applications.commands&permissions=1099780156502)`), 0x5865f2);
 quick('saat', '🕒 Saat', 'Türkiye saati', null, (i) => say(i, new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })), 0x5865f2);
 
+/* ───────────── Güvenlik komutları ───────────── */
+const onOff = opt('String', 'durum', 'Aç veya kapat', true, (o) => o.addChoices({ name: 'Aç', value: 'ac' }, { name: 'Kapat', value: 'kapat' }));
+for (const [name, title, desc, key] of [
+  ['spamengel', '🚫 Spam Engel', 'Spam korumasını aç/kapat', 'antiSpam'], ['linkengel', '🔗 Link Engel', 'Link korumasını aç/kapat', 'antiLink'],
+  ['davetengel', '✉️ Davet Engel', 'Davet korumasını aç/kapat', 'antiInvite'], ['capsengel', '🔠 Caps Engel', 'Büyük harf korumasını aç/kapat', 'caps'],
+  ['emojiengel', '😶 Emoji Engel', 'Emoji spam korumasını aç/kapat', 'emojiSpam'], ['antinuke', '🚨 Anti-Nuke', 'Toplu silme/yasaklama koruması', 'antiNuke'],
+]) {
+  STYLES[name] = [title, 0x57f287];
+  cmd(name, desc, onOff, async (i) => {
+    await need(i, key === 'antiNuke' ? P.Administrator : P.ManageGuild);
+    const on = i.options.getString('durum') === 'ac';
+    await setCfg(i.guildId, { $set: { [key]: on } });
+    await say(i, on ? '✅ Açıldı.' : '❌ Kapatıldı.');
+  }, { admin: true });
+}
+STYLES.kufurengel = ['🤬 Küfür Engel', 0x57f287];
+cmd('kufurengel', 'Küfür koruması ve yasaklı kelimeler', opts(
+  opt('String', 'islem', 'İşlem', true, (o) => o.addChoices(...[['Aç', 'ac'], ['Kapat', 'kapat'], ['Ekle', 'ekle'], ['Sil', 'sil'], ['Liste', 'liste']].map(([name, value]) => ({ name, value })))),
+  opt('String', 'kelime', 'Eklenecek/silinecek kelime', false, (o) => o.setMaxLength(30))), async (i) => {
+  await need(i, P.ManageGuild);
+  const s = i.options.getString('islem'), word = i.options.getString('kelime')?.trim().toLocaleLowerCase('tr'), c = await cfg(i.guildId);
+  if (s === 'liste') return say(i, c.swearWords.length ? `Eklediğin kelimeler: ||${c.swearWords.join(', ')}||` : 'Ek kelime yok. Hazır liste etkin.');
+  if (s === 'ac' || s === 'kapat') await setCfg(i.guildId, { $set: { swear: s === 'ac' } });
+  else {
+    if (!word || !/^\p{L}+$/u.test(word)) fail('Tek bir kelime yaz. Örnek: N!kufurengel ekle kelime');
+    if (s === 'ekle' && c.swearWords.length >= 200) fail('En fazla 200 kelime eklenebilir.');
+    await setCfg(i.guildId, s === 'ekle' ? { $addToSet: { swearWords: word } } : { $pull: { swearWords: word } });
+  }
+  await say(i, { ac: '✅ Küfür engel açıldı.', kapat: '❌ Küfür engel kapatıldı.', ekle: '✅ Kelime eklendi.', sil: '✅ Kelime silindi.' }[s]);
+}, { admin: true });
+cmd('hesapyasi', 'Yeni hesapları atar (0 = kapalı)', opt('Integer', 'gun', 'En az hesap yaşı (gün)', true, (o) => o.setMinValue(0).setMaxValue(365)), async (i) => {
+  await need(i, P.ManageGuild);
+  const n = i.options.getInteger('gun');
+  await setCfg(i.guildId, { $set: { minAge: n } });
+  await say(i, n ? `✅ ${n} günden yeni hesaplar atılacak.` : '❌ Kapatıldı.');
+}, { admin: true });
+cmd('guvenlik', 'Güvenlik durumu', null, async (i) => {
+  const c = await cfg(i.guildId), on = (v) => (v ? '✅ Açık' : '❌ Kapalı');
+  const rows = [['🚫 Spam', c.antiSpam], ['🔗 Link', c.antiLink], ['✉️ Davet', c.antiInvite], ['🤬 Küfür', c.swear], ['🔠 Caps', c.caps], ['😶 Emoji', c.emojiSpam], ['🚨 Anti-Raid', c.antiRaid], ['💣 Anti-Nuke', c.antiNuke]];
+  const e = embed('🔒 Güvenlik Paneli', `Yeni hesap sınırı: ${c.minAge ? `${c.minAge} gün` : 'kapalı'}`);
+  e.addFields(rows.map(([name, v]) => ({ name, value: on(v), inline: true })));
+  await i.editReply({ embeds: [e] });
+});
+
+/* ───────────── Ek yönetim ve oyunlar ───────────── */
+cmd('duyuru', 'Duyuru kartı gönderir', opts(textChannel(), opt('String', 'mesaj', 'Duyuru', true, (o) => o.setMaxLength(2000))), async (i) => {
+  await need(i, P.ManageGuild);
+  const ch = i.options.getChannel('kanal');
+  await ch.send({ embeds: [embed('📢 Duyuru', i.options.getString('mesaj'), 0xfee75c)] });
+  await say(i, '✅ Duyuru gönderildi.');
+}, { admin: true, ephemeral: true });
+cmd('rol', 'Üyeye rol ver veya al', (d) => {
+  sub(d, 'ver', 'Rol ver', opts(user(), opt('Role', 'rol', 'Rol')));
+  sub(d, 'al', 'Rol al', opts(user(), opt('Role', 'rol', 'Rol')));
+}, async (i) => {
+  await need(i, P.ManageRoles);
+  const m = await getMember(i, i.options.getUser('kullanici')) || fail('Üye bulunamadı.'), r = i.options.getRole('rol');
+  checkRole(i, r);
+  if (m.id !== i.user.id) checkTarget(i, m);
+  const give = i.options.getSubcommand() === 'ver';
+  await m.roles[give ? 'add' : 'remove'](r);
+  await say(i, `✅ ${m} üyesi ${r} rolünü ${give ? 'aldı' : 'kaybetti'}.`);
+});
+cmd('nick', 'Üyenin takma adını değiştirir', opts(user(), opt('String', 'ad', 'Yeni ad', true, (o) => o.setMaxLength(32))), async (i) => {
+  await need(i, P.ManageNicknames);
+  const m = await getMember(i, i.options.getUser('kullanici')) || fail('Üye bulunamadı.');
+  checkTarget(i, m);
+  await m.setNickname(i.options.getString('ad'));
+  await say(i, `✅ ${m} üyesinin adı değişti.`);
+});
+const secrets = new Map();
+quick('sayitahmin', '🔢 Sayı Tahmin', '1-100 arası tutulan sayıyı bul', opt('Integer', 'sayi', 'Tahminin', true, (o) => o.setMinValue(1).setMaxValue(100)), (i) => {
+  const n = i.options.getInteger('sayi'), g = secrets.get(i.channelId) || { num: rnd(1, 100), tries: 0 };
+  g.tries++; secrets.set(i.channelId, g);
+  if (n !== g.num) return say(i, n < g.num ? '⬆️ Daha büyük!' : '⬇️ Daha küçük!');
+  secrets.delete(i.channelId);
+  return say(i, `🎉 Doğru! Sayı **${n}**, ${g.tries}. denemede bulundu.`);
+});
+quick('rulet', '🎡 Rulet', 'Sanal para ile rulet', opts(amount, opt('String', 'renk', 'Renk', true, (o) => o.addChoices({ name: 'Kırmızı', value: 'kirmizi' }, { name: 'Siyah', value: 'siyah' }, { name: 'Yeşil', value: 'yesil' }))), async (i) => {
+  const n = i.options.getInteger('miktar'), pickd = i.options.getString('renk'), roll = rnd(0, 36);
+  const color = roll === 0 ? 'yesil' : roll % 2 ? 'kirmizi' : 'siyah';
+  const net = color === pickd ? n * (color === 'yesil' ? 13 : 1) : -n;
+  await member(i.guildId, i.user.id);
+  await change(i.guildId, i.user.id, { cash: { $gte: n } }, { $inc: { cash: net } }) || fail('Yetersiz bakiye.');
+  await say(i, `${{ kirmizi: '🔴', siyah: '⚫', yesil: '🟢' }[color]} ${roll}\n${net > 0 ? `Kazandın: +${net}` : `Kaybettin: -${n}`} 🪙`);
+}, 0xfee75c);
+quick('kanal-bilgi', '#️⃣ Kanal Bilgisi', 'Bu kanalın bilgileri', null, (i) => say(i, `Ad: **${i.channel.name}**\nID: \`${i.channelId}\`\nOluşturma: ${ts(i.channel.createdTimestamp)}`), 0x5865f2);
+cmd('rol-bilgi', 'Rol bilgisi', opt('Role', 'rol', 'Rol'), (i) => {
+  const r = i.options.getRole('rol');
+  return i.editReply({ embeds: [embed(`🎭 ${r.name}`, `ID: \`${r.id}\`\nÜye: ${r.members.size}\nRenk: ${r.hexColor}\nOluşturma: ${ts(r.createdTimestamp)}`)] });
+});
+
 /* ───────────── N! ön ekli komutlar ───────────── */
 const PREFIX = 'n!';
 const PREFIXED = new Set(['yardim', 'ping', 'zar', 'yazitura', '8top', 'saka', 'tkm', 'sec', 'ask-olc', 'avatar', 'kullanici', 'sunucu', 'afk', 'rep', 'hatirlat',
   'bakiye', 'gunluk', 'calis', 'yatir', 'cek', 'transfer', 'bahis', 'slot', 'seviye', 'siralama']);
-EXTRA.forEach((n) => PREFIXED.add(n));
+[...EXTRA, 'spamengel', 'linkengel', 'davetengel', 'capsengel', 'emojiengel', 'antinuke', 'kufurengel', 'hesapyasi', 'guvenlik'].forEach((n) => PREFIXED.add(n));
 const plain = (t) => t.toLocaleLowerCase('tr').replace(/[ışğçöü]/g, (c) => ({ ı: 'i', ş: 's', ğ: 'g', ç: 'c', ö: 'o', ü: 'u' })[c]);
 const prefixCooldown = new Map();
 
@@ -887,7 +981,13 @@ async function parseArgs(m, data, words) {
   return values;
 }
 async function runPrefix(m) {
-  if (!m.content.toLowerCase().startsWith(PREFIX)) return false;
+  if (!m.content.toLowerCase().startsWith(PREFIX)) {
+    const word = plain(m.content.trim());
+    const own = (await cfg(m.guildId)).custom?.find((x) => x.prefix === false && x.name === word);
+    if (!own) return false;
+    await m.reply({ embeds: [embed(`🧩 ${own.name}`, own.reply)] }).catch(console.error);
+    return true;
+  }
   const words = m.content.slice(PREFIX.length).trim().split(/\s+/);
   const name = plain(words.shift() || '');
   if (!PREFIXED.has(name)) {
@@ -956,12 +1056,26 @@ client.on(Events.InteractionCreate, async (i) => {
 const INVITE = /(discord\.(gg|io|me)|discord(app)?\.com\/invite)\/[\w-]+/i;
 const LINK = /(https?:\/\/|www\.)\S+/i;
 const spam = new Map();
+// Tam kelime eşleşmesi: "sık", "got" gibi masum kelimeler engellenmesin
+const SWEARS = ['amk', 'amq', 'aq', 'sik', 'sikik', 'oç', 'piç', 'göt', 'ibne', 'gavat', 'kahpe', 'yarak'];
+const STEMS = ['orospu', 'siktir', 'sikey', 'siker', 'yarrak', 'amcık', 'amına', 'amina', 'pezevenk', 'yavşak', 'yavsak'];
+function hasSwear(text, extra) {
+  const words = text.toLocaleLowerCase('tr').replace(/(\p{L})\1{2,}/gu, '$1').split(/[^\p{L}]+/u);
+  return words.some((w) => SWEARS.includes(w) || extra.includes(w) || STEMS.some((x) => w.startsWith(x)));
+}
+function isCaps(text) {
+  const letters = text.match(/\p{L}/gu) || [];
+  return letters.length >= 12 && letters.filter((h) => h !== h.toLocaleLowerCase('tr')).length / letters.length > 0.7;
+}
 async function guard(m, isEdit) {
   const c = await cfg(m.guildId);
   if (m.member.permissions.has(P.ManageMessages) || await isStaff(m.member)) return false;
   let why = null;
   if (c.antiInvite && INVITE.test(m.content)) why = 'davet bağlantısı';
   else if (c.antiLink && LINK.test(m.content)) why = 'bağlantı';
+  else if (c.swear && hasSwear(m.content, c.swearWords)) why = 'küfür';
+  else if (c.caps && isCaps(m.content)) why = 'aşırı büyük harf';
+  else if (c.emojiSpam && (m.content.match(/<a?:\w+:\d+>|\p{Extended_Pictographic}/gu)?.length || 0) > 8) why = 'emoji spamı';
   else if (c.antiSpam && !isEdit) {
     const key = `${m.guildId}:${m.author.id}`, now = Date.now();
     const list = (spam.get(key) || []).filter((x) => now - x.at < 6000);
@@ -1016,6 +1130,11 @@ const fill = (t, m) => t.replaceAll('{uye}', `${m.user}`).replaceAll('{sunucu}',
 client.on(Events.GuildMemberAdd, async (m) => {
   if (!dbReady) return;
   const c = await cfg(m.guild.id);
+  if (c.minAge && !m.user.bot && Date.now() - m.user.createdTimestamp < c.minAge * 86400000) {
+    await m.send(`**${m.guild.name}** sunucusuna katılmak için hesabın en az ${c.minAge} günlük olmalı.`).catch(() => {});
+    await m.kick('Yeni hesap koruması').catch(console.error);
+    return log(m.guild, 'Yeni hesap engellendi', `${m.user} (\`${m.id}\`)`);
+  }
   if (c.antiRaid) {
     const now = Date.now(), r = raids.get(m.guild.id) || { joins: [], until: 0 };
     r.joins = r.joins.filter((t) => now - t < 10000); r.joins.push(now);
@@ -1043,7 +1162,22 @@ client.on(Events.GuildMemberRemove, async (m) => {
   if (c.leaveChannel) await sendTo(m.guild, c.leaveChannel, { embeds: [embed('🚪 Güle Güle', fill(c.leaveText, m).replace(`${m.user}`, m.user.username), 0xed4245).setThumbnail(m.user.displayAvatarURL({ size: 256 }))] });
   await log(m.guild, 'Üye ayrıldı', `${m.user.tag} (\`${m.id}\`)`);
 });
+const nuke = new Map();
+async function antiNuke(entry, guild) {
+  const watched = [AuditLogEvent.ChannelDelete, AuditLogEvent.RoleDelete, AuditLogEvent.MemberBanAdd, AuditLogEvent.MemberKick];
+  const who = entry.executorId;
+  if (!watched.includes(entry.action) || who === client.user.id || who === guild.ownerId || !(await cfg(guild.id)).antiNuke) return;
+  const key = `${guild.id}:${who}`, now = Date.now();
+  const times = (nuke.get(key) || []).filter((t) => now - t < 30000);
+  times.push(now); nuke.set(key, times);
+  if (times.length < 3) return;
+  const m = await guild.members.fetch(who);
+  const roles = m.roles.cache.filter((r) => r.editable && !r.managed && DANGEROUS.some((p) => r.permissions.has(p, false)));
+  if (roles.size) await m.roles.remove(roles, 'Anti-nuke');
+  await log(guild, '🚨 ANTI-NUKE', `<@${who}> 30 saniyede ${times.length} silme/yasaklama/atma yaptı. Alınan yetkili rol sayısı: ${roles.size}`);
+}
 client.on(Events.GuildAuditLogEntryCreate, async (entry, guild) => {
+  if (dbReady) await antiNuke(entry, guild).catch(console.error);
   const names = { [AuditLogEvent.MemberBanAdd]: 'Yasaklandı', [AuditLogEvent.MemberBanRemove]: 'Yasak kaldırıldı', [AuditLogEvent.ChannelDelete]: 'Kanal silindi', [AuditLogEvent.RoleDelete]: 'Rol silindi' };
   if (dbReady && names[entry.action] && entry.executorId !== client.user.id) await log(guild, names[entry.action], `Yapan: <@${entry.executorId}>\nHedef ID: \`${entry.targetId}\``);
 });
@@ -1094,4 +1228,4 @@ async function main() {
   await client.login(DISCORD_TOKEN);
 }
 if (require.main === module) main().catch((e) => { console.error('Başlatılamadı:', e.message); process.exit(1); });
-module.exports = { client, commands, initDb, runPrefix, col };
+module.exports = { client, commands, initDb, runPrefix, col, hasSwear, cfg };
