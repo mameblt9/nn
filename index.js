@@ -116,6 +116,7 @@ const change = (g, u, filter, update) => col('members').findOneAndUpdate({ g, u,
 const embed = (title, desc, color = 0x5865f2) => {
   const e = new EmbedBuilder().setTitle(title).setColor(color).setTimestamp();
   if (desc) e.setDescription(String(desc).slice(0, 4000));
+  if (client.user) e.setFooter({ text: client.user.username, iconURL: client.user.displayAvatarURL() });
   return e;
 };
 const row = (...b) => new ActionRowBuilder().addComponents(...b);
@@ -174,7 +175,20 @@ const user = (req = true) => opt('User', 'kullanici', 'Kullanıcı', req);
 const reason = opt('String', 'sebep', 'Sebep', false, (o) => o.setMaxLength(400));
 const amount = opt('Integer', 'miktar', 'Miktar', true, (o) => o.setMinValue(1).setMaxValue(1e9));
 const textChannel = (name = 'kanal', req = true) => opt('Channel', name, 'Metin kanalı', req, (o) => o.addChannelTypes(ChannelType.GuildText));
-const say = (i, content) => i.editReply({ content });
+const STYLES = {
+  zar: ['🎲 Zar', 0xeb459e], yazitura: ['🪙 Yazı Tura', 0xeb459e], '8top': ['🎱 Sihirli 8 Top', 0xeb459e], saka: ['😂 Şaka', 0xeb459e], tkm: ['✂️ Taş Kağıt Makas', 0xeb459e], sec: ['🤔 Seçim', 0xeb459e], 'ask-olc': ['💘 Aşk Ölçer', 0xff6fa5], yetiskin: ['🔞 Doğruluk mu Cesaret mi', 0xeb459e],
+  gunluk: ['🎁 Günlük Ödül', 0xfee75c], calis: ['💼 Mesai', 0xfee75c], yatir: ['🏦 Banka', 0xfee75c], cek: ['🏦 Banka', 0xfee75c], transfer: ['💸 Transfer', 0xfee75c], bahis: ['🪙 Bahis', 0xfee75c], slot: ['🎰 Slot', 0xfee75c], market: ['🛒 Market', 0xfee75c], rep: ['⭐ İtibar', 0xfee75c],
+  muzik: ['🎵 Müzik', 0x1db954], afk: ['💤 AFK', 0x99aab5], ping: ['🏓 Ping', 0x5865f2], hatirlat: ['⏰ Hatırlatıcı', 0x5865f2],
+};
+// Tüm kısa cevaplar ve uyarılar aynı kart tasarımını kullanır
+function card(who, name, text, color) {
+  const [title, base] = STYLES[name] || ['✨ İşlem', 0x57f287];
+  const e = embed(title, text, color ?? base);
+  if (who?.displayAvatarURL) e.setAuthor({ name: who.displayName || who.username, iconURL: who.displayAvatarURL() });
+  return e;
+}
+const oops = (who, text) => card(who, null, text, 0xed4245).setTitle('⚠️ Olmadı');
+const say = (i, text) => i.editReply({ embeds: [card(i.user, i.commandName, text)] });
 const show = (i, title, desc, color) => i.editReply({ embeds: [embed(title, desc, color)] });
 
 /* ───────────── Moderasyon ───────────── */
@@ -424,12 +438,13 @@ cmd('siralama', 'Liderlik tablosu', opt('String', 'tur', 'Tür', true, (o) => o.
 });
 cmd('bakiye', 'Bakiyeni gösterir', user(false), async (i) => {
   const u = i.options.getUser('kullanici') || i.user, d = await member(i.guildId, u.id);
-  await show(i, `💰 ${u.username}`, `Cüzdan: **${d.cash}** 🪙\nBanka: **${d.bank}** 🪙`);
+  await i.editReply({ embeds: [embed(`💰 ${u.username} · Bakiye`, null, 0xfee75c).setThumbnail(u.displayAvatarURL?.() || null)
+    .addFields({ name: '👛 Cüzdan', value: `**${d.cash}** 🪙`, inline: true }, { name: '🏦 Banka', value: `**${d.bank}** 🪙`, inline: true }, { name: '💎 Toplam', value: `**${d.cash + d.bank}** 🪙`, inline: true })] });
 });
 async function timed(i, key, wait, min, max, label) {
   await member(i.guildId, i.user.id);
   const gain = rnd(min, max), now = Date.now();
-  const ok = await change(i.guildId, i.user.id, { [key]: { $lte: now - wait } }, { $set: { [key]: now }, $inc: { cash: gain } });
+  const ok = await change(i.guildId, i.user.id, { [key]: { $not: { $gt: now - wait } } }, { $set: { [key]: now }, $inc: { cash: gain } });
   if (!ok) fail(`Tekrar deneme: ${ts((await member(i.guildId, i.user.id))[key] + wait)}`);
   await say(i, `${label}: **${gain}** 🪙 kazandın!`);
 }
@@ -689,7 +704,23 @@ cmd('muzik', 'Müzik sistemi', (d) => {
   await say(i, c === 'dongu' ? `🔁 Döngü ${s.loop ? 'açık' : 'kapalı'}.` : '✅ Tamam.');
 });
 
-cmd('yardim', 'Komut listesi', null, (i) => show(i, '📖 Komutlar', [...commands.values()].map((c) => `**/${c.data.name}**${PREFIXED.has(c.data.name) ? ` · \`N!${c.data.name}\`` : ''} — ${c.data.description}`).join('\n')), { ephemeral: true });
+const CATEGORIES = {
+  '🛡️ Moderasyon': ['ban', 'unban', 'kick', 'timeout', 'warn', 'clear', 'yavasmod', 'kilit', 'raid-kapat'],
+  '⚙️ Yönetim': ['ayar', 'yetkili', 'ticket-panel', 'cekilis', 'tepkirol', 'ozelkomut'],
+  '💰 Ekonomi & Seviye': ['bakiye', 'gunluk', 'haftalik', 'calis', 'balik', 'maden', 'avlan', 'dilen', 'yatir', 'cek', 'transfer', 'bahis', 'slot', 'market', 'seviye', 'siralama', 'rep'],
+  '🎮 Eğlence': ['zar', 'yazitura', '8top', 'saka', 'tkm', 'sec', 'duello', 'ask-olc', 'sans-olc', 'havali-olc', 'enerji-olc', 'yetiskin'],
+  '📜 İçerik': ['soz', 'bilgi', 'tavsiye', 'iltifat', 'fal', 'motivasyon', 'bilmece', 'hangisi'],
+  '🤝 Etkileşim': ['saril', 'tokat', 'cak', 'durt', 'alkisla', 'selam', 'cay', 'kahve'],
+  '🔤 Araçlar': ['ters', 'buyuk', 'kucuk', 'aralikli', 'emojiyazi', 'say-kelime', 'hesapla'],
+  'ℹ️ Bilgi & Topluluk': ['yardim', 'ping', 'botbilgi', 'davet', 'saat', 'avatar', 'kullanici', 'sunucu', 'sunucu-resmi', 'uye-sayisi', 'roller', 'afk', 'hatirlat', 'anket', 'oneri'],
+  '🎵 Müzik': ['muzik'],
+};
+cmd('yardim', 'Komut listesi', null, (i) => {
+  const e = embed('📖 Yardım Menüsü', `**${commands.size}** komut hazır.\n\`/\` ile hepsini, ★ olanları \`N!\` ile de kullanabilirsin.`);
+  if (client.user) e.setThumbnail(client.user.displayAvatarURL());
+  e.addFields(Object.entries(CATEGORIES).map(([name, list]) => ({ name, value: list.map((n) => `\`${n}\`${PREFIXED.has(n) ? '★' : ''}`).join(' · ') })));
+  return i.editReply({ embeds: [e] });
+}, { ephemeral: true });
 
 /* ───────────── Ek özellikler: slot, itibar, hatırlatıcı, aşk ölçer, ping ───────────── */
 cmd('slot', 'Sanal para ile slot (3 aynı: 10 kat, 2 aynı: iade)', amount, async (i) => {
@@ -742,10 +773,90 @@ cmd('ozelkomut', 'Sunucuya özel N! komutları', (d) => {
   await say(i, `✅ **N!${name}** ${s === 'sil' ? 'silindi' : 'eklendi'}.`);
 });
 
+/* ───────────── Ek komut paketi ───────────── */
+const EXTRA = [];
+function quick(name, title, desc, build, run, color = 0xeb459e) {
+  STYLES[name] = [title, color];
+  EXTRA.push(name);
+  cmd(name, desc, build, run);
+}
+const target = (i) => i.options.getUser('kullanici');
+const metin = opt('String', 'metin', 'Metin', true, (o) => o.setMaxLength(500));
+
+// Rastgele içerik
+for (const [name, title, desc, list] of [
+  ['soz', '📜 Güzel Söz', 'Rastgele güzel söz', ['Damlaya damlaya göl olur.', 'Sabreden derviş muradına ermiş.', 'Bir elin nesi var, iki elin sesi var.', 'Ağaç yaşken eğilir.', 'Ne ekersen onu biçersin.']],
+  ['bilgi', '🧠 İlginç Bilgi', 'Rastgele bilgi', ['Ahtapotların üç kalbi vardır.', 'Venüs’te bir gün, bir Venüs yılından uzundur.', 'Muz botanik olarak bir üzümsü meyvedir.', 'Bal uygun saklanırsa çok uzun süre bozulmaz.', 'Işık Güneş’ten Dünya’ya yaklaşık 8 dakikada gelir.']],
+  ['tavsiye', '💡 Tavsiye', 'Rastgele tavsiye', ['Bir bardak su iç.', 'Kısa bir yürüyüşe çık.', 'Bugün bir arkadaşını ara.', 'Ekrana biraz ara ver.', 'Büyük işi küçük parçalara böl.']],
+  ['iltifat', '🌸 İltifat', 'Sana iltifat eder', ['Enerjin harika!', 'Bugün çok iyi iş çıkarıyorsun.', 'Sunucunun neşesisin.', 'Fikirlerin gerçekten değerli.', 'Gülüşün bulaşıcı.']],
+  ['fal', '🔮 Fal', 'Eğlencelik fal', ['Yakında güzel bir haber alacaksın.', 'Bir yol görünüyor, hayırlı olsun.', 'Eski bir arkadaş seni arayabilir.', 'Bu hafta şans senden yana.', 'Küçük bir sürpriz kapıda.']],
+  ['motivasyon', '🔥 Motivasyon', 'Motivasyon verir', ['Başlamak bitirmenin yarısıdır.', 'Yavaş gitsen de durma.', 'Dünkü senden bir adım öndesin.', 'Denemekten vazgeçme.', 'Küçük adımlar da ilerlemedir.']],
+  ['bilmece', '❓ Bilmece', 'Rastgele bilmece', ['Ben giderim o gider. ||Gölge||', 'Dal üstünde kilitli sandık. ||Ceviz||', 'Ağzı var dili yok. ||Fırın||', 'Kat kat döşek, bunu bilmeyen eşek değil, acemi aşçı. ||Lahana||', 'Uzaktan baktım hiç yok, yanına vardım pek çok. ||Karınca||']],
+  ['hangisi', '⚖️ Hangisi', 'Hangisini seçerdin?', ['Uçmak mı, görünmez olmak mı?', 'Hep yaz mı, hep kış mı?', 'Geçmişe mi, geleceğe mi gitmek?', 'Deniz mi, dağ mı?', 'Müziksiz mi, filmsiz mi yaşamak?']],
+]) quick(name, title, desc, null, (i) => say(i, pick(list)));
+
+// Kişiye yönelik eylemler
+for (const [name, title, desc, text] of [
+  ['saril', '🤗 Sarılma', 'Birine sarıl', 'sarıldı 🤗'], ['tokat', '👋 Tokat', 'Şakadan tokat at', 'şakadan bir tokat attı 👋'],
+  ['cak', '🙏 Çak Bir Beşlik', 'Beşlik çak', 'beşlik çaktı ✋'], ['durt', '👉 Dürtme', 'Birini dürt', 'dürttü 👉'],
+  ['alkisla', '👏 Alkış', 'Birini alkışla', 'alkışladı 👏'], ['selam', '👋 Selam', 'Birine selam ver', 'selam gönderdi 👋'],
+  ['cay', '🍵 Çay', 'Çay ısmarla', 'bir çay ısmarladı 🍵'], ['kahve', '☕ Kahve', 'Kahve ısmarla', 'bir kahve ısmarladı ☕'],
+]) quick(name, title, desc, user(), (i) => say(i, `${i.user} → ${target(i)}: ${text}`));
+
+// Ölçerler
+for (const [name, title, desc, label] of [['sans-olc', '🍀 Şans Ölçer', 'Şansını ölç', 'Şans'], ['havali-olc', '😎 Havalılık Ölçer', 'Havalılığı ölç', 'Havalılık'], ['enerji-olc', '⚡ Enerji Ölçer', 'Enerjiyi ölç', 'Enerji']]) {
+  quick(name, title, desc, user(false), (i) => {
+    const u = target(i) || i.user, n = rnd(0, 100), bar = Math.round(n / 10);
+    return say(i, `${u}\n${label}: **%${n}**\n${'🟩'.repeat(bar)}${'⬛'.repeat(10 - bar)}`);
+  });
+}
+
+// Yazı araçları
+for (const [name, title, desc, fn] of [
+  ['ters', '🔄 Ters Yazı', 'Yazıyı ters çevirir', (t) => [...t].reverse().join('')],
+  ['buyuk', '🔠 Büyük Harf', 'Büyük harfe çevirir', (t) => t.toLocaleUpperCase('tr')],
+  ['kucuk', '🔡 Küçük Harf', 'Küçük harfe çevirir', (t) => t.toLocaleLowerCase('tr')],
+  ['aralikli', '↔️ Aralıklı Yazı', 'Harfleri aralıklı yazar', (t) => [...t].join(' ')],
+  ['emojiyazi', '🔤 Emoji Yazı', 'Yazıyı emojiye çevirir', (t) => [...t.toLowerCase().slice(0, 100)].map((c) => (/[a-z]/.test(c) ? `:regional_indicator_${c}:` : c)).join(' ')],
+  ['say-kelime', '🔢 Sayaç', 'Kelime ve harf sayar', (t) => `Kelime: **${t.trim().split(/\s+/).length}**\nKarakter: **${[...t].length}**`],
+]) quick(name, title, desc, metin, (i) => say(i, fn(i.options.getString('metin'))), 0x5865f2);
+
+quick('hesapla', '🧮 Hesap Makinesi', 'İki sayılı işlem (örn: 12*4)', opt('String', 'islem', 'Örnek: 12 * 4', true, (o) => o.setMaxLength(60)), (i) => {
+  const m = i.options.getString('islem').replaceAll(',', '.').match(/^\s*(-?\d+(?:\.\d+)?)\s*([+\-*/x])\s*(-?\d+(?:\.\d+)?)\s*$/) || fail('Örnek kullanım: N!hesapla 12 * 4');
+  const a = Number(m[1]), b = Number(m[3]);
+  if (m[2] === '/' && b === 0) fail('Sıfıra bölünemez.');
+  const r = { '+': a + b, '-': a - b, '*': a * b, x: a * b, '/': a / b }[m[2]];
+  return say(i, `${a} ${m[2]} ${b} = **${Math.round(r * 1e6) / 1e6}**`);
+}, 0x5865f2);
+quick('duello', '⚔️ Düello', 'Biriyle düello yap (eğlence)', user(), (i) => {
+  const u = target(i);
+  if (u.id === i.user.id) fail('Kendinle düello yapamazsın.');
+  return say(i, `${i.user} ⚔️ ${u}\n🏆 Kazanan: ${pick([i.user, u])}`);
+});
+
+// Ekonomi
+for (const [name, title, desc, key, wait, min, max] of [
+  ['balik', '🎣 Balık Tutma', 'Balık tut, para kazan', 'fish', 600000, 20, 90], ['maden', '⛏️ Maden', 'Maden kaz, para kazan', 'mine', 900000, 30, 130],
+  ['avlan', '🏹 Define Avı', 'Define ara, para kazan', 'hunt', 1200000, 40, 180], ['dilen', '🥺 Dilenme', 'Biraz bozukluk iste', 'beg', 300000, 1, 40],
+  ['haftalik', '📅 Haftalık Ödül', 'Haftalık ödül', 'weekly', 604800000, 3000, 3000],
+]) quick(name, title, desc, null, (i) => timed(i, key, wait, min, max, title), 0xfee75c);
+
+// Bilgi
+quick('sunucu-resmi', '🖼️ Sunucu Resmi', 'Sunucu ikonunu gösterir', null, (i) => {
+  const url = i.guild.iconURL({ size: 1024 }) || fail('Sunucunun ikonu yok.');
+  return i.editReply({ embeds: [embed(i.guild.name).setImage(url)] });
+}, 0x5865f2);
+quick('uye-sayisi', '👥 Üye Sayısı', 'Sunucudaki üye sayısı', null, (i) => say(i, `Toplam üye: **${i.guild.memberCount}**`), 0x5865f2);
+quick('roller', '🎭 Roller', 'Sunucu rollerini listeler', null, (i) => say(i, i.guild.roles.cache.filter((r) => r.id !== i.guildId).sort((a, b) => b.position - a.position).map(String).slice(0, 60).join(' ') || 'Rol yok.'), 0x5865f2);
+quick('botbilgi', '🤖 Bot Bilgisi', 'Bot istatistikleri', null, (i) => say(i, `Sunucu: **${client.guilds.cache.size}**\nKomut: **${commands.size}**\nÇalışma süresi: **${Math.floor(process.uptime() / 3600)} sa ${Math.floor(process.uptime() / 60) % 60} dk**`), 0x5865f2);
+quick('davet', '🔗 Davet', 'Botu davet etme bağlantısı', null, (i) => say(i, `[Botu sunucuna ekle](https://discord.com/oauth2/authorize?client_id=${client.user.id}&scope=bot+applications.commands&permissions=1099780156502)`), 0x5865f2);
+quick('saat', '🕒 Saat', 'Türkiye saati', null, (i) => say(i, new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })), 0x5865f2);
+
 /* ───────────── N! ön ekli komutlar ───────────── */
 const PREFIX = 'n!';
 const PREFIXED = new Set(['yardim', 'ping', 'zar', 'yazitura', '8top', 'saka', 'tkm', 'sec', 'ask-olc', 'avatar', 'kullanici', 'sunucu', 'afk', 'rep', 'hatirlat',
   'bakiye', 'gunluk', 'calis', 'yatir', 'cek', 'transfer', 'bahis', 'slot', 'seviye', 'siralama']);
+EXTRA.forEach((n) => PREFIXED.add(n));
 const plain = (t) => t.toLocaleLowerCase('tr').replace(/[ışğçöü]/g, (c) => ({ ı: 'i', ş: 's', ğ: 'g', ç: 'c', ö: 'o', ü: 'u' })[c]);
 const prefixCooldown = new Map();
 
@@ -782,7 +893,7 @@ async function runPrefix(m) {
   if (!PREFIXED.has(name)) {
     const own = (await cfg(m.guildId)).custom?.find((x) => x.name === name);
     if (!own) return false;
-    await m.reply(own.reply).catch(console.error);
+    await m.reply({ embeds: [embed(`🧩 ${own.name}`, own.reply)] }).catch(console.error);
     return true;
   }
   const key = `${m.guildId}:${m.author.id}`;
@@ -794,13 +905,13 @@ async function runPrefix(m) {
     const get = (k) => values[k] ?? null;
     await c.run({
       guild: m.guild, guildId: m.guildId, channel: m.channel, channelId: m.channelId,
-      user: m.author, member: m.member, memberPermissions: m.channel.permissionsFor(m.member),
+      commandName: name, user: m.author, member: m.member, memberPermissions: m.channel.permissionsFor(m.member),
       options: { getString: get, getInteger: get, getUser: get, getSubcommand: () => null },
       editReply: reply,
     });
   } catch (err) {
     if (!(err instanceof Uyari)) console.error('N! komut hatası:', err);
-    await reply(err instanceof Uyari ? `⚠️ ${err.message}` : '❌ Komut çalıştırılamadı.').catch(console.error);
+    await reply({ embeds: [oops(m.author, err instanceof Uyari ? err.message : 'Komut çalıştırılamadı.')] }).catch(console.error);
   }
   return true;
 }
@@ -834,8 +945,9 @@ client.on(Events.InteractionCreate, async (i) => {
   } catch (err) {
     const known = err instanceof Uyari;
     if (!known) console.error('Etkileşim hatası:', err);
-    const content = known ? `⚠️ ${err.message}` : err.code === 50013 ? '⚠️ Botun bu işlem için yetkisi yok.' : '❌ Beklenmeyen bir hata oluştu.';
-    const p = i.deferred || i.replied ? i.followUp({ content, flags: E }) : i.reply({ content, flags: E });
+    const text = known ? err.message : err.code === 50013 ? 'Botun bu işlem için yetkisi yok.' : 'Beklenmeyen bir hata oluştu.';
+    const embeds = [oops(i.user, text)];
+    const p = i.deferred || i.replied ? i.followUp({ embeds, flags: E }) : i.reply({ embeds, flags: E });
     await p.catch(console.error);
   }
 });
@@ -864,7 +976,7 @@ async function guard(m, isEdit) {
   }
   if (!why) return false;
   await m.delete().catch(() => {});
-  const warn = await m.channel.send(`⚠️ ${m.author}, ${why} engellendi.`).catch(() => null);
+  const warn = await m.channel.send({ embeds: [embed('🛡️ Koruma', `${m.author}, ${why} engellendi.`, 0xed4245)] }).catch(() => null);
   if (warn) setTimeout(() => warn.delete().catch(() => {}), 5000);
   await log(m.guild, 'Koruma', `${m.author} — ${why} (${m.channel})`);
   return true;
@@ -875,18 +987,18 @@ client.on(Events.MessageCreate, async (m) => {
   const g = m.guildId;
   if (await col('members').findOne({ g, u: m.author.id, afk: { $exists: true } })) {
     await change(g, m.author.id, {}, { $unset: { afk: '' } });
-    await m.reply('👋 Tekrar hoş geldin, AFK modun kapatıldı.');
+    await m.reply({ embeds: [embed('👋 Tekrar hoş geldin', 'AFK modun kapatıldı.', 0x57f287)] });
   }
   if (m.mentions.users.size) {
     const away = await col('members').find({ g, u: { $in: [...m.mentions.users.keys()].slice(0, 5) }, afk: { $exists: true } }).toArray();
-    if (away.length) await m.reply(away.map((d) => `💤 <@${d.u}> AFK: ${d.afk.reason} (${ts(d.afk.at)})`).join('\n'));
+    if (away.length) await m.reply({ embeds: [embed('💤 AFK', away.map((d) => `<@${d.u}>: ${d.afk.reason} (${ts(d.afk.at)})`).join('\n'), 0x99aab5)] });
   }
   if (await runPrefix(m)) return;
   if ((await cfg(g)).level) {
     await member(g, m.author.id);
     const gain = rnd(15, 25), now = Date.now();
     const d = await change(g, m.author.id, { lastXp: { $lte: now - 60000 } }, { $inc: { xp: gain }, $set: { lastXp: now } });
-    if (d && levelOf(d.xp) > levelOf(d.xp - gain)) await m.channel.send(`🎉 ${m.author}, **${levelOf(d.xp)}. seviyeye** ulaştın!`);
+    if (d && levelOf(d.xp) > levelOf(d.xp - gain)) await m.channel.send({ embeds: [embed('🎉 Seviye Atladın!', `${m.author}, **${levelOf(d.xp)}. seviyeye** ulaştın!`, 0xfee75c).setThumbnail(m.author.displayAvatarURL())] });
   }
 });
 client.on(Events.MessageUpdate, async (old, m) => {
@@ -922,13 +1034,13 @@ client.on(Events.GuildMemberAdd, async (m) => {
     const role = await m.guild.roles.fetch(c.autoRole).catch(() => null);
     if (role && !DANGEROUS.some((p) => role.permissions.has(p, false))) await m.roles.add(role).catch((e) => console.error('Otorol:', e.message));
   }
-  if (c.welcomeChannel) await sendTo(m.guild, c.welcomeChannel, { content: fill(c.welcomeText, m), allowedMentions: { users: [m.id] } });
+  if (c.welcomeChannel) await sendTo(m.guild, c.welcomeChannel, { content: `${m.user}`, embeds: [embed('👋 Hoş Geldin!', fill(c.welcomeText, m), 0x57f287).setThumbnail(m.user.displayAvatarURL({ size: 256 }))], allowedMentions: { users: [m.id] } });
   await log(m.guild, 'Üye katıldı', `${m.user} (\`${m.id}\`)`);
 });
 client.on(Events.GuildMemberRemove, async (m) => {
   if (!dbReady) return;
   const c = await cfg(m.guild.id);
-  if (c.leaveChannel) await sendTo(m.guild, c.leaveChannel, { content: fill(c.leaveText, m).replace(`${m.user}`, m.user.username) });
+  if (c.leaveChannel) await sendTo(m.guild, c.leaveChannel, { embeds: [embed('🚪 Güle Güle', fill(c.leaveText, m).replace(`${m.user}`, m.user.username), 0xed4245).setThumbnail(m.user.displayAvatarURL({ size: 256 }))] });
   await log(m.guild, 'Üye ayrıldı', `${m.user.tag} (\`${m.id}\`)`);
 });
 client.on(Events.GuildAuditLogEntryCreate, async (entry, guild) => {
