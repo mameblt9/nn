@@ -7,6 +7,7 @@ const {
 } = require('discord.js');
 const voice = require('@discordjs/voice');
 const prism = require('prism-media');
+const { Readable } = require('node:stream');
 const { MongoClient, ObjectId } = require('mongodb');
 
 const { DISCORD_TOKEN, MONGODB_URI, GUILD_ID, AUDIUS_API_KEY } = process.env;
@@ -115,6 +116,8 @@ const change = (g, u, filter, update) => col('members').findOneAndUpdate({ g, u,
 
 /* ───────────── Dil (Türkçe / English) ───────────── */
 const EN = [
+  ["Bu parça çalınamadı. Ayrıntı Render loglarında.", "This track could not be played. See the Render logs."],
+  ["🗑️ Komut Sil", "🗑️ Delete Command"],
   ["👑 Para Ver", "👑 Add Money"], ["🦹 Soygun", "🦹 Robbery"], ["🎛️ Yönetim Paneli", "🎛️ Control Panel"], ["Açmak veya kapatmak için butona bas. Yeşil = açık.", "Press a button to toggle. Green = on."],
   ["Bu komut yalnızca bot sahibine özel.", "Only the bot owner can use this."], ["✅ {} kullanıcısına {} 🪙 verildi.", "✅ Gave {1} 🪙 to {0}."], ["✅ {} kişiye {} 🪙 verildi.", "✅ Gave {1} 🪙 to {0} members."],
   ["Bu kişiyi soyamazsın.", "You cannot rob this user."], ["Cüzdanında çalmaya değecek para yok (en az 100).", "Not enough in their wallet (min 100)."], ["Saatte bir soygun yapabilirsin.", "You can rob once per hour."], ["Parayı çoktan bankaya kaçırdı!", "They already banked it!"],
@@ -1055,21 +1058,50 @@ const RADIOS = {
 };
 const players = new Map();
 const audius = (path, q = {}) => `https://api.audius.co/v1${path}?${new URLSearchParams({ app_name: 'TurkceDiscordBot', ...(AUDIUS_API_KEY && { api_key: AUDIUS_API_KEY }), ...q })}`;
+function release(s) {
+  s.turn = (s.turn || 0) + 1;
+  s.abort?.abort();
+  s.source?.destroy();
+  s.ffmpeg?.destroy();
+  s.resource = null;
+}
 function stopMusic(g) {
   const s = players.get(g); if (!s) return;
-  players.delete(g); clearTimeout(s.idle); s.ffmpeg?.destroy();
+  players.delete(g); clearTimeout(s.idle); release(s);
   s.player.stop(true);
   if (s.connection.state.status !== voice.VoiceConnectionStatus.Destroyed) s.connection.destroy();
 }
-function playNext(s) {
-  s.ffmpeg?.destroy(); clearTimeout(s.idle);
+async function musicError(s, reason) {
+  console.error('Müzik hatası:', s.current?.title, '-', reason);
+  s.loop = false;
+  await s.text?.send(await loc(s.g, { embeds: [embed('⚠️ Olmadı', 'Bu parça çalınamadı. Ayrıntı Render loglarında.', 0xed4245)] })).catch(() => {});
+}
+async function playNext(s) {
+  release(s); clearTimeout(s.idle);
+  const turn = s.turn;
   s.current = s.queue.shift();
   if (!s.current) { s.idle = setTimeout(() => stopMusic(s.g), 120000); return; }
-  s.ffmpeg = new prism.FFmpeg({ args: ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', s.current.url, '-analyzeduration', '0', '-loglevel', 'error', '-vn', '-f', 's16le', '-ar', '48000', '-ac', '2'] });
-  s.ffmpeg.on('error', (e) => console.error('FFmpeg:', e.message));
-  s.resource = voice.createAudioResource(s.ffmpeg, { inputType: voice.StreamType.Raw, inlineVolume: true });
-  s.resource.volume.setVolume(s.volume);
-  s.player.play(s.resource);
+  try {
+    s.abort = new AbortController();
+    const timer = setTimeout(() => s.abort.abort(), 15000); // yalnızca bağlanma süresi
+    const res = await fetch(s.current.url, { signal: s.abort.signal }).finally(() => clearTimeout(timer));
+    if (turn !== s.turn) return;
+    if (!res.ok || !res.body) throw new Error(`Kaynak ${res.status} döndürdü`);
+    s.source = Readable.fromWeb(res.body);
+    s.ffmpeg = new prism.FFmpeg({ args: ['-analyzeduration', '0', '-loglevel', 'error', '-i', 'pipe:0', '-vn', '-f', 's16le', '-ar', '48000', '-ac', '2'] });
+    s.ffmpeg.process.stderr?.on('data', (d) => console.error('FFmpeg:', String(d).trim().slice(0, 500)));
+    s.ffmpeg.process.on('error', (e) => console.error('FFmpeg çalışmadı:', e.message));
+    s.source.on('error', (e) => turn === s.turn && console.error('Ses akışı:', e.message));
+    s.ffmpeg.on('error', (e) => turn === s.turn && console.error('FFmpeg:', e.message));
+    s.source.pipe(s.ffmpeg);
+    s.resource = voice.createAudioResource(s.ffmpeg, { inputType: voice.StreamType.Raw, inlineVolume: true });
+    s.resource.volume.setVolume(s.volume);
+    s.player.play(s.resource);
+  } catch (err) {
+    if (turn !== s.turn) return;
+    await musicError(s, err.message);
+    await playNext(s);
+  }
 }
 async function getPlayer(i) {
   const vc = i.member.voice.channel || fail('Önce bir ses kanalına katıl.');
@@ -1087,7 +1119,11 @@ async function getPlayer(i) {
     try { await Promise.race([voice.entersState(connection, voice.VoiceConnectionStatus.Signalling, 5000), voice.entersState(connection, voice.VoiceConnectionStatus.Connecting, 5000)]); }
     catch { stopMusic(s.g); }
   });
-  s.player.on(voice.AudioPlayerStatus.Idle, () => { if (s.loop && s.current) s.queue.unshift(s.current); playNext(s); });
+  s.player.on(voice.AudioPlayerStatus.Idle, () => {
+    if (s.resource && s.resource.playbackDuration === 0) musicError(s, 'hiç ses verisi üretilmedi');
+    else if (s.loop && s.current) s.queue.unshift(s.current);
+    playNext(s);
+  });
   s.player.on('error', (e) => { console.error('Oynatıcı:', e.message); s.loop = false; });
   return s;
 }
@@ -1114,6 +1150,7 @@ cmd('muzik', 'Müzik sistemi', (d) => {
       track = { title: `${t.title} — ${t.user?.name}`, url: audius(`/tracks/${encodeURIComponent(t.id)}/stream`) };
     }
     const s = await getPlayer(i);
+    s.text = i.channel;
     if (s.queue.length >= 50) fail('Kuyruk dolu.');
     s.queue.push(track);
     if (!s.current) playNext(s);
@@ -1122,7 +1159,10 @@ cmd('muzik', 'Müzik sistemi', (d) => {
   const s = players.get(i.guildId) || fail('Şu an müzik çalmıyor.');
   if (c === 'kuyruk') return show(i, '🎶 Kuyruk', `Çalan: ${s.current?.title || 'yok'}\n${s.queue.map((t, n) => `${n + 1}. ${t.title}`).join('\n')}`);
   if (i.member.voice.channelId !== s.channel) fail('Benimle aynı ses kanalında olmalısın.');
-  if (c === 'gec') { const loop = s.loop; s.loop = false; s.player.stop(true); s.loop = loop; }
+  if (c === 'gec') {
+    if (s.player.state.status === voice.AudioPlayerStatus.Idle) playNext(s);
+    else { const loop = s.loop; s.loop = false; s.player.stop(true); s.loop = loop; }
+  }
   else if (c === 'duraklat') s.player.pause();
   else if (c === 'devam') s.player.unpause();
   else if (c === 'durdur') stopMusic(i.guildId);
@@ -1134,7 +1174,7 @@ cmd('muzik', 'Müzik sistemi', (d) => {
 const CATEGORIES = {
   '🔒 Güvenlik': ['guvenlik', 'kufurengel', 'spamengel', 'linkengel', 'davetengel', 'capsengel', 'emojiengel', 'antinuke', 'hesapyasi'],
   '🛡️ Moderasyon': ['ban', 'unban', 'kick', 'timeout', 'warn', 'clear', 'yavasmod', 'kilit', 'raid-kapat', 'rol', 'nick'],
-  '⚙️ Yönetim': ['ayar', 'yetkili', 'ticket-panel', 'cekilis', 'tepkirol', 'ozelkomut', 'duyuru', 'basvuru', 'dil', 'panel'],
+  '⚙️ Yönetim': ['ayar', 'yetkili', 'ticket-panel', 'cekilis', 'tepkirol', 'ozelkomut', 'komutsil', 'duyuru', 'basvuru', 'dil', 'panel'],
   '💰 Ekonomi & Seviye': ['bakiye', 'gunluk', 'haftalik', 'calis', 'balik', 'maden', 'avlan', 'dilen', 'yatir', 'cek', 'transfer', 'soy', 'paraver', 'market', 'seviye', 'siralama', 'rep'],
   '🎮 Eğlence': ['zar', 'yazitura', '8top', 'saka', 'tkm', 'sec', 'duello', 'ask-olc', 'sans-olc', 'havali-olc', 'enerji-olc', 'sayitahmin', 'yetiskin'],
   '🎰 Kumar (sanal para)': ['slot', 'bahis', 'rulet', 'cark', 'yaris', 'kazikazan'],
@@ -1177,7 +1217,8 @@ cmd('ping', 'Bot gecikmesi', null, (i) => say(i, `🏓 ${Math.max(0, Math.round(
 
 /* ───────────── Özel komutlar ───────────── */
 cmd('ozelkomut', 'Sunucuya özel N! komutları', (d) => {
-  sub(d, 'ekle', 'Özel komut ekle', opts(opt('String', 'ad', 'Komut adı', true, (o) => o.setMaxLength(30)), opt('String', 'cevap', 'Botun cevabı', true, (o) => o.setMaxLength(1500)), opt('Boolean', 'onek', 'N! gereksin mi? (varsayılan: evet)', false)));
+  sub(d, 'ekle', 'Özel komut ekle', opts(opt('String', 'ad', 'Komut adı', true, (o) => o.setMaxLength(30)), opt('String', 'cevap', 'Botun cevabı', true, (o) => o.setMaxLength(1500)), opt('Boolean', 'onek', 'N! gereksin mi? (varsayılan: evet)', false),
+    opt('String', 'stil', 'Cevap görünümü (varsayılan: güzel)', false, (o) => o.addChoices({ name: 'Sade yazı', value: 'sade' }, { name: 'Güzel kart', value: 'guzel' }))));
   sub(d, 'sil', 'Özel komut sil', opt('String', 'ad', 'Komut adı'));
   sub(d, 'liste', 'Özel komutlar');
 }, async (i) => {
@@ -1192,7 +1233,7 @@ cmd('ozelkomut', 'Sunucuya özel N! komutları', (d) => {
     if (!/^[a-z0-9-]+$/.test(name)) fail('Ad yalnızca harf, rakam ve tire içerebilir (boşluksuz).');
     if (commands.has(name) || list.some((x) => x.name === name)) fail('Bu ad zaten kullanılıyor.');
     if (list.length >= 25) fail('En fazla 25 özel komut olabilir.');
-    await setCfg(i.guildId, { $push: { custom: { name, reply: i.options.getString('cevap'), prefix: i.options.getBoolean('onek') ?? true } } });
+    await setCfg(i.guildId, { $push: { custom: { name, reply: i.options.getString('cevap'), prefix: i.options.getBoolean('onek') ?? true, style: i.options.getString('stil') || 'guzel' } } });
   }
   const shown = (s === 'sil' ? list.find((x) => x.name === name).prefix : i.options.getBoolean('onek')) === false ? name : `N!${name}`;
   await say(i, `✅ **${shown}** ${s === 'sil' ? 'silindi' : 'eklendi'}.`);
@@ -1563,11 +1604,21 @@ async function panelToggle(i, key) {
   await i.editReply(await panelView(i));
 }
 
+const customReply = (own) => (own.style === 'sade' ? { content: own.reply } : { embeds: [embed(`🧩 ${own.name}`, own.reply)] });
+STYLES.komutsil = ['🗑️ Komut Sil', 0x57f287];
+cmd('komutsil', 'Özel komut siler', opt('String', 'ad', 'Komut adı', true, (o) => o.setMaxLength(30)), async (i) => {
+  await need(i, P.ManageGuild);
+  const name = plain(i.options.getString('ad').trim().replace(/^n!/i, ''));
+  if (!(await cfg(i.guildId)).custom?.some((x) => x.name === name)) fail('Böyle bir özel komut yok.');
+  await setCfg(i.guildId, { $pull: { custom: { name } } });
+  await say(i, `✅ **${name}** silindi.`);
+});
+
 /* ───────────── N! ön ekli komutlar ───────────── */
 const PREFIX = 'n!';
 const PREFIXED = new Set(['yardim', 'ping', 'zar', 'yazitura', '8top', 'saka', 'tkm', 'sec', 'ask-olc', 'avatar', 'kullanici', 'sunucu', 'afk', 'rep', 'hatirlat',
   'bakiye', 'gunluk', 'calis', 'yatir', 'cek', 'transfer', 'bahis', 'slot', 'seviye', 'siralama']);
-[...EXTRA, 'spamengel', 'linkengel', 'davetengel', 'capsengel', 'emojiengel', 'antinuke', 'kufurengel', 'hesapyasi', 'guvenlik', 'dil', 'paraver', 'soy', 'panel'].forEach((n) => PREFIXED.add(n));
+[...EXTRA, 'spamengel', 'linkengel', 'davetengel', 'capsengel', 'emojiengel', 'antinuke', 'kufurengel', 'hesapyasi', 'guvenlik', 'dil', 'paraver', 'soy', 'panel', 'komutsil'].forEach((n) => PREFIXED.add(n));
 const plain = (t) => t.toLocaleLowerCase('tr').replace(/[ışğçöü]/g, (c) => ({ ı: 'i', ş: 's', ğ: 'g', ç: 'c', ö: 'o', ü: 'u' })[c]);
 // İngilizce komut adları (N! için takma ad, İngilizce Discord istemcisinde slash adı)
 const ENGLISH = { yardim: 'help', ping: 'ping', zar: 'dice', yazitura: 'flip', '8top': '8ball', saka: 'joke', tkm: 'rps', sec: 'choose', 'ask-olc': 'love', avatar: 'avatar', kullanici: 'userinfo', sunucu: 'serverinfo', afk: 'afk', rep: 'rep', hatirlat: 'remind',
@@ -1575,10 +1626,10 @@ const ENGLISH = { yardim: 'help', ping: 'ping', zar: 'dice', yazitura: 'flip', '
   rulet: 'roulette', cark: 'wheel', yaris: 'race', kazikazan: 'scratch', dil: 'language', basvuru: 'application', cekilis: 'giveaway', ayar: 'settings', yetkili: 'staff', kilit: 'lock', yavasmod: 'slowmode', muzik: 'music', oneri: 'suggest', anket: 'poll', tepkirol: 'reactionrole', ozelkomut: 'customcommand', duyuru: 'announce', rol: 'role',
   'rol-bilgi': 'roleinfo', 'kanal-bilgi': 'channelinfo', 'sunucu-resmi': 'servericon', 'uye-sayisi': 'membercount', roller: 'roles', botbilgi: 'botinfo', davet: 'invite', saat: 'time', guvenlik: 'security', kufurengel: 'swearfilter', spamengel: 'antispam', linkengel: 'antilink', davetengel: 'antiinvite', capsengel: 'anticaps', emojiengel: 'antiemoji', hesapyasi: 'accountage',
   soz: 'quote', bilgi: 'fact', tavsiye: 'advice', iltifat: 'compliment', fal: 'fortune', motivasyon: 'motivate', bilmece: 'riddle', hangisi: 'wyr', saril: 'hug', tokat: 'slap', cak: 'highfive', durt: 'poke', alkisla: 'clap', selam: 'hello', cay: 'tea', kahve: 'coffee',
-  'sans-olc': 'luck', 'havali-olc': 'cool', 'enerji-olc': 'energy', ters: 'reverse', buyuk: 'upper', kucuk: 'lower', aralikli: 'space', emojiyazi: 'emojify', 'say-kelime': 'wordcount', hesapla: 'calc', duello: 'duel', sayitahmin: 'guess', paraver: 'addmoney', soy: 'rob' };
+  'sans-olc': 'luck', 'havali-olc': 'cool', 'enerji-olc': 'energy', ters: 'reverse', buyuk: 'upper', kucuk: 'lower', aralikli: 'space', emojiyazi: 'emojify', 'say-kelime': 'wordcount', hesapla: 'calc', duello: 'duel', sayitahmin: 'guess', komutsil: 'delcommand', paraver: 'addmoney', soy: 'rob' };
 const ALIASES = new Map([...Object.entries(ENGLISH).map(([t, e]) => [e, t]), ['s', 'slot'], ['bal', 'bakiye']]);
 // Discord'un 100 slash komutu sınırı için bunlar yalnızca N! ile çalışır
-const PREFIX_ONLY = new Set(['soz', 'bilgi', 'tavsiye', 'iltifat', 'fal', 'motivasyon', 'bilmece', 'hangisi', 'saril', 'tokat', 'cak', 'durt', 'alkisla', 'selam', 'cay', 'kahve', 'ters', 'buyuk', 'kucuk', 'aralikli', 'emojiyazi', 'say-kelime', 'hesapla']);
+const PREFIX_ONLY = new Set(['komutsil', 'soz', 'bilgi', 'tavsiye', 'iltifat', 'fal', 'motivasyon', 'bilmece', 'hangisi', 'saril', 'tokat', 'cak', 'durt', 'alkisla', 'selam', 'cay', 'kahve', 'ters', 'buyuk', 'kucuk', 'aralikli', 'emojiyazi', 'say-kelime', 'hesapla']);
 function slashList() {
   return [...commands.values()].filter((c) => !PREFIX_ONLY.has(c.data.name)).map((c) => {
     const en = ENGLISH[c.data.name];
@@ -1592,9 +1643,15 @@ const prefixCooldown = new Map();
 async function parseArgs(m, data, words) {
   const defs = data.toJSON().options || [], values = {};
   const usage = `Kullanım: N!${data.name} ${defs.map((d) => (d.required ? `<${d.name}>` : `[${d.name}]`)).join(' ')}`;
+  const mention = /^(?:<@!?)?(\d{17,20})>?$/;
+  let person;
+  if (defs.some((d) => d.type === 6)) {
+    const at = words.findIndex((w) => mention.test(w));
+    if (at >= 0) [person] = words.splice(at, 1);
+  }
   for (const [n, d] of defs.entries()) {
     const rest = d.type === 3 && n === defs.length - 1;
-    const raw = rest ? words.splice(0).join(' ') : words.shift();
+    const raw = d.type === 6 ? person : rest ? words.splice(0).join(' ') : words.shift();
     if (!raw) { if (d.required) fail(usage); continue; }
     if (d.choices) {
       const side = d.name === 'yuz' && { h: 'yazi', heads: 'yazi', t: 'tura', tails: 'tura' }[plain(raw)];
@@ -1620,7 +1677,7 @@ async function runPrefix(m) {
     const word = plain(m.content.trim());
     const own = (await cfg(m.guildId)).custom?.find((x) => x.prefix === false && x.name === word);
     if (!own) return false;
-    await m.reply({ embeds: [embed(`🧩 ${own.name}`, own.reply)] }).catch(console.error);
+    await m.reply(customReply(own)).catch(console.error);
     return true;
   }
   const words = m.content.slice(PREFIX.length).trim().split(/\s+/);
@@ -1629,7 +1686,7 @@ async function runPrefix(m) {
   if (!PREFIXED.has(name)) {
     const own = (await cfg(m.guildId)).custom?.find((x) => x.name === typed);
     if (!own) return false;
-    await m.reply({ embeds: [embed(`🧩 ${own.name}`, own.reply)] }).catch(console.error);
+    await m.reply(customReply(own)).catch(console.error);
     return true;
   }
   const key = `${m.guildId}:${m.author.id}`;
@@ -1887,4 +1944,4 @@ async function main() {
   await client.login(DISCORD_TOKEN);
 }
 if (require.main === module) main().catch((e) => { console.error('Başlatılamadı:', e.message); process.exit(1); });
-module.exports = { client, commands, initDb, runPrefix, col, hasSwear, cfg, setCfg, english, slashList };
+module.exports = { client, commands, initDb, runPrefix, col, hasSwear, cfg, setCfg, english, slashList, playNext };
