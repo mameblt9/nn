@@ -3,7 +3,7 @@ const http = require('node:http');
 const {
   Client, GatewayIntentBits: I, Partials, SlashCommandBuilder, PermissionFlagsBits: P, EmbedBuilder,
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, MessageFlags, AuditLogEvent,
-  InteractionContextType, AttachmentBuilder, Events,
+  InteractionContextType, AttachmentBuilder, Events, ActivityType, ModalBuilder, TextInputBuilder, TextInputStyle,
 } = require('discord.js');
 const voice = require('@discordjs/voice');
 const prism = require('prism-media');
@@ -91,6 +91,7 @@ async function initDb() {
     col('members').createIndex({ g: 1, u: 1 }, { unique: true }),
     col('tickets').createIndex({ g: 1, u: 1 }, { unique: true }),
     col('reactionroles').createIndex({ m: 1, e: 1 }, { unique: true }),
+    col('applications').createIndex({ g: 1, u: 1 }),
   ]);
   dbReady = true;
 }
@@ -112,6 +113,436 @@ async function member(g, u) {
 // Atomik güncelleme: filtre tutmazsa null döner (yetersiz bakiye, bekleme süresi vb.)
 const change = (g, u, filter, update) => col('members').findOneAndUpdate({ g, u, ...filter }, update, { returnDocument: 'after' });
 
+/* ───────────── Dil (Türkçe / English) ───────────── */
+const EN = [
+  ["👑 Para Ver", "👑 Add Money"], ["🦹 Soygun", "🦹 Robbery"], ["🎛️ Yönetim Paneli", "🎛️ Control Panel"], ["Açmak veya kapatmak için butona bas. Yeşil = açık.", "Press a button to toggle. Green = on."],
+  ["Bu komut yalnızca bot sahibine özel.", "Only the bot owner can use this."], ["✅ {} kullanıcısına {} 🪙 verildi.", "✅ Gave {1} 🪙 to {0}."], ["✅ {} kişiye {} 🪙 verildi.", "✅ Gave {1} 🪙 to {0} members."],
+  ["Bu kişiyi soyamazsın.", "You cannot rob this user."], ["Cüzdanında çalmaya değecek para yok (en az 100).", "Not enough in their wallet (min 100)."], ["Saatte bir soygun yapabilirsin.", "You can rob once per hour."], ["Parayı çoktan bankaya kaçırdı!", "They already banked it!"],
+  ["💰 {} cüzdanından {} 🪙 çaldın! Bankaya yatırılan para çalınamaz.", "💰 You stole {1} 🪙 from {0}! Banked money is safe."], ["🚓 Yakalandın! {} 🪙 ceza ödedin.", "🚓 Caught! You paid a {} 🪙 fine."],
+  ["🖥️ Sunucular", "🖥️ Servers"], ["⏱️ Çalışma süresi", "⏱️ Uptime"], ["✉️ Davet", "✉️ Invite"],
+  ["Sen: {} | Ben: {} — Berabere!", "You: {0} | Me: {1} — Draw!"], ["Sen: {} | Ben: {} — Kazandın!", "You: {0} | Me: {1} — You win!"], ["Sen: {} | Ben: {} — Kaybettin!", "You: {0} | Me: {1} — You lose!"],
+  ["🪙 Yazı", "🪙 Heads"], ["🪙 Tura", "🪙 Tails"], ["🪨 Taş", "🪨 Rock"], ["📄 Kağıt", "📄 Paper"], ["✂️ Makas", "✂️ Scissors"],
+  ["✨ İşlem", "✨ Done"],
+  ["⚠️ Olmadı", "⚠️ Oops"],
+  ["🎲 Zar", "🎲 Dice"],
+  ["🪙 Yazı Tura", "🪙 Coin Flip"],
+  ["🎱 Sihirli 8 Top", "🎱 Magic 8 Ball"],
+  ["😂 Şaka", "😂 Joke"],
+  ["✂️ Taş Kağıt Makas", "✂️ Rock Paper Scissors"],
+  ["🤔 Seçim", "🤔 Choice"],
+  ["💘 Aşk Ölçer", "💘 Love Meter"],
+  ["🔞 Doğruluk mu Cesaret mi", "🔞 Truth or Dare"],
+  ["🎁 Günlük Ödül", "🎁 Daily Reward"],
+  ["💼 Mesai", "💼 Work"],
+  ["🏦 Banka", "🏦 Bank"],
+  ["💸 Transfer", "💸 Transfer"],
+  ["🛒 Market", "🛒 Shop"],
+  ["⭐ İtibar", "⭐ Reputation"],
+  ["🎵 Müzik", "🎵 Music"],
+  ["⏰ Hatırlatıcı", "⏰ Reminder"],
+  ["🎣 Balık Tutma", "🎣 Fishing"],
+  ["⛏️ Maden", "⛏️ Mining"],
+  ["🏹 Define Avı", "🏹 Treasure Hunt"],
+  ["🥺 Dilenme", "🥺 Begging"],
+  ["📅 Haftalık Ödül", "📅 Weekly Reward"],
+  ["📜 Güzel Söz", "📜 Quote"],
+  ["🧠 İlginç Bilgi", "🧠 Fun Fact"],
+  ["💡 Tavsiye", "💡 Advice"],
+  ["🌸 İltifat", "🌸 Compliment"],
+  ["🔮 Fal", "🔮 Fortune"],
+  ["🔥 Motivasyon", "🔥 Motivation"],
+  ["❓ Bilmece", "❓ Riddle"],
+  ["⚖️ Hangisi", "⚖️ Would You Rather"],
+  ["🤗 Sarılma", "🤗 Hug"],
+  ["👋 Tokat", "👋 Slap"],
+  ["🙏 Çak Bir Beşlik", "🙏 High Five"],
+  ["👉 Dürtme", "👉 Poke"],
+  ["👏 Alkış", "👏 Applause"],
+  ["👋 Selam", "👋 Hello"],
+  ["🍵 Çay", "🍵 Tea"],
+  ["☕ Kahve", "☕ Coffee"],
+  ["🍀 Şans Ölçer", "🍀 Luck Meter"],
+  ["😎 Havalılık Ölçer", "😎 Cool Meter"],
+  ["⚡ Enerji Ölçer", "⚡ Energy Meter"],
+  ["🔄 Ters Yazı", "🔄 Reversed Text"],
+  ["🔠 Büyük Harf", "🔠 Uppercase"],
+  ["🔡 Küçük Harf", "🔡 Lowercase"],
+  ["↔️ Aralıklı Yazı", "↔️ Spaced Text"],
+  ["🔤 Emoji Yazı", "🔤 Emoji Text"],
+  ["🔢 Sayaç", "🔢 Counter"],
+  ["🧮 Hesap Makinesi", "🧮 Calculator"],
+  ["⚔️ Düello", "⚔️ Duel"],
+  ["👥 Üye Sayısı", "👥 Member Count"],
+  ["🎭 Roller", "🎭 Roles"],
+  ["🤖 Bot Bilgisi", "🤖 Bot Info"],
+  ["🔗 Davet", "🔗 Invite"],
+  ["🕒 Saat", "🕒 Time"],
+  ["🔢 Sayı Tahmin", "🔢 Guess the Number"],
+  ["#️⃣ Kanal Bilgisi", "#️⃣ Channel Info"],
+  ["🖼️ Sunucu Resmi", "🖼️ Server Icon"],
+  ["🚫 Spam Engel", "🚫 Anti-Spam"],
+  ["🔗 Link Engel", "🔗 Anti-Link"],
+  ["✉️ Davet Engel", "✉️ Anti-Invite"],
+  ["🔠 Caps Engel", "🔠 Anti-Caps"],
+  ["😶 Emoji Engel", "😶 Anti-Emoji"],
+  ["🤬 Küfür Engel", "🤬 Profanity Filter"],
+  ["🔒 Güvenlik Paneli", "🔒 Security Panel"],
+  ["📖 Yardım Menüsü", "📖 Help Menu"],
+  ["⚙️ Ayarlar", "⚙️ Settings"],
+  ["🛡️ Yetkili rolleri", "🛡️ Staff roles"],
+  ["🎶 Kuyruk", "🎶 Queue"],
+  ["🏆 İlk 10", "🏆 Top 10"],
+  ["🎒 Envanter", "🎒 Inventory"],
+  ["🧩 Özel komutlar", "🧩 Custom commands"],
+  ["Tepki rolleri", "Reaction roles"],
+  ["🎫 Destek", "🎫 Support"],
+  ["💡 Öneri", "💡 Suggestion"],
+  ["🛡️ Koruma", "🛡️ Protection"],
+  ["👋 Tekrar hoş geldin", "👋 Welcome back"],
+  ["🎉 Seviye Atladın!", "🎉 Level Up!"],
+  ["👋 Hoş Geldin!", "👋 Welcome!"],
+  ["🚪 Güle Güle", "🚪 Goodbye"],
+  ["📢 Duyuru", "📢 Announcement"],
+  ["📝 Başvuru", "📝 Application"],
+  ["📝 Yeni Başvuru", "📝 New Application"],
+  ["Ticket Aç", "Open Ticket"],
+  ["Kapat", "Close"],
+  ["🎉 Katıl / Ayrıl", "🎉 Join / Leave"],
+  ["Başvur", "Apply"],
+  ["Kabul Et", "Accept"],
+  ["Reddet", "Reject"],
+  ["💰 {} · Bakiye", "💰 {} · Balance"],
+  ["👛 Cüzdan", "👛 Wallet"],
+  ["🏦 Banka", "🏦 Bank"],
+  ["💎 Toplam", "💎 Total"],
+  ["⚠️ {} uyarıları", "⚠️ Warnings of {}"],
+  ["🎫 Ticket", "🎫 Ticket"],
+  ["Bot henüz hazır değil.", "The bot is not ready yet."],
+  ["Bu işlem için yetkin yok.", "You do not have permission for this."],
+  ["Bunu kendine uygulayamazsın.", "You cannot do this to yourself."],
+  ["Bu kullanıcıya işlem yapılamaz.", "This user cannot be targeted."],
+  ["Hedefin rolü seninkine eşit veya daha yüksek.", "The target's role is equal to or higher than yours."],
+  ["Botun rolü hedefin rolünden yüksek olmalı.", "The bot's role must be above the target's role."],
+  ["Bu rol dağıtılamaz.", "This role cannot be assigned."],
+  ["Yönetici/moderasyon yetkisi olan roller otomatik dağıtılamaz.", "Roles with admin or moderation permissions cannot be assigned."],
+  ["Botun rolü bu rolün üstünde olmalı.", "The bot's role must be above this role."],
+  ["Kendi rolüne eşit/üst bir rolü ayarlayamazsın.", "You cannot use a role equal to or above your own."],
+  ["Kendini yasaklayamazsın.", "You cannot ban yourself."],
+  ["Geçersiz ID.", "Invalid ID."],
+  ["Bu kullanıcı yasaklı değil veya işlem yapılamadı.", "This user is not banned or the action failed."],
+  ["Üye bulunamadı.", "Member not found."],
+  ["Kullanıcı bulunamadı.", "User not found."],
+  ["Bu numarada uyarı yok.", "There is no warning with that number."],
+  ["Değiştirilecek bir seçenek belirtmedin.", "You did not choose anything to change."],
+  ["@everyone yetkili yapılamaz.", "@everyone cannot be staff."],
+  ["Önce /ayar ticket kullan.", "Use /ayar ticket first."],
+  ["Ticket sistemi ayarlanmamış.", "The ticket system is not set up."],
+  ["Zaten açık ticketin var: {}", "You already have an open ticket: {}"],
+  ["Ticketin zaten oluşturuluyor.", "Your ticket is already being created."],
+  ["Bu kanal bir ticket değil.", "This channel is not a ticket."],
+  ["Bu ticketi kapatamazsın.", "You cannot close this ticket."],
+  ["Çekiliş bulunamadı.", "Giveaway not found."],
+  ["Çekiliş henüz bitmedi.", "The giveaway has not ended yet."],
+  ["Çekiliş zaten bitmiş.", "The giveaway has already ended."],
+  ["Bu çekiliş sona erdi.", "This giveaway has ended."],
+  ["Tekrar deneme: {}", "Try again {}"],
+  ["Yetersiz bakiye.", "Not enough coins."],
+  ["Geçersiz alıcı.", "Invalid recipient."],
+  ["Ürün zaten var veya market dolu (25).", "Item exists or the shop is full (25)."],
+  ["Ürün yok.", "No such item."],
+  ["Yetersiz bakiye ya da ürüne zaten sahipsin.", "Not enough coins or you already own it."],
+  ["Rol verilemedi, paran iade edildi.", "Could not give the role; you were refunded."],
+  ["En az iki seçenek yaz.", "Write at least two options."],
+  ["Mesaj bu kanalda bulunamadı.", "Message not found in this channel."],
+  ["Bu emoji kullanılamıyor.", "This emoji cannot be used."],
+  ["2-10 seçenek, her biri en fazla 55 karakter olmalı.", "Use 2-10 options of at most 55 characters each."],
+  ["Bu kanalda anket açma yetkin yok.", "You cannot create polls in this channel."],
+  ["Öneri kanalı ayarlanmamış (/ayar oneri).", "No suggestion channel set (/ayar oneri)."],
+  ["Öneri kanalına mesaj gönderemiyorum.", "I cannot post in the suggestion channel."],
+  ["Öneri bulunamadı.", "Suggestion not found."],
+  ["18+ modülü kapalı. Yönetici: /ayar moduller nsfw:True", "The 18+ module is off. Admin: /ayar moduller nsfw:True"],
+  ["Bu komut yalnızca yaş kısıtlı (18+) kanallarda çalışır.", "This command only works in age-restricted (18+) channels."],
+  ["Önce bir ses kanalına katıl.", "Join a voice channel first."],
+  ["Başka bir ses kanalındayım.", "I am in another voice channel."],
+  ["O kanala bağlanma/konuşma yetkim yok.", "I cannot connect or speak in that channel."],
+  ["Ses bağlantısı kurulamadı (barındırma UDP trafiğini engelliyor olabilir).", "Voice connection failed (the host may block UDP)."],
+  ["En fazla 25 MB boyutunda bir ses dosyası yükle.", "Upload an audio file up to 25 MB."],
+  ["Audius yanıt vermedi ({}).", "Audius did not respond ({})."],
+  ["Sonuç bulunamadı.", "No results."],
+  ["Kuyruk dolu.", "The queue is full."],
+  ["Şu an müzik çalmıyor.", "Nothing is playing."],
+  ["Benimle aynı ses kanalında olmalısın.", "You must be in my voice channel."],
+  ["Kendine veya bota puan veremezsin.", "You cannot give points to yourself or a bot."],
+  ["Bugünkü itibar puanını zaten verdin.", "You already gave reputation today."],
+  ["En fazla 10 bekleyen hatırlatıcın olabilir.", "You can have at most 10 pending reminders."],
+  ["Sunucunun ikonu yok.", "The server has no icon."],
+  ["Örnek kullanım: N!hesapla 12 * 4", "Example: N!calc 12 * 4"],
+  ["Sıfıra bölünemez.", "Cannot divide by zero."],
+  ["Kendinle düello yapamazsın.", "You cannot duel yourself."],
+  ["Böyle bir özel komut yok.", "No such custom command."],
+  ["Ad yalnızca harf, rakam ve tire içerebilir (boşluksuz).", "The name may only contain letters, numbers and dashes."],
+  ["Bu ad zaten kullanılıyor.", "That name is already taken."],
+  ["En fazla 25 özel komut olabilir.", "At most 25 custom commands."],
+  ["Tek bir kelime yaz. Örnek: N!kufurengel ekle kelime", "Write a single word. Example: N!kufurengel ekle word"],
+  ["En fazla 200 kelime eklenebilir.", "At most 200 words."],
+  ["Kullanım: {}", "Usage: {}"],
+  ["{} şunlardan biri olmalı: {}", "{0} must be one of: {1}"],
+  ["{}: {}-{} arası bir tam sayı yaz.", "{0}: write a whole number from {1} to {2}."],
+  ["{} en fazla {} karakter olabilir.", "{0} can be at most {1} characters."],
+  ["Botun bu işlem için yetkisi yok.", "The bot lacks permission for this."],
+  ["Beklenmeyen bir hata oluştu.", "An unexpected error occurred."],
+  ["Komut çalıştırılamadı.", "The command failed."],
+  ["Bahis bir sayı ya da hepsi olmalı.", "The bet must be a number or all."],
+  ["En fazla 250000 bahis yapabilirsin.", "The maximum bet is 250000."],
+  ["Başvuru sistemi ayarlanmamış.", "Applications are not set up."],
+  ["Zaten bekleyen bir başvurun var.", "You already have a pending application."],
+  ["Sorular en fazla 45 karakter ve 5 adet olmalı.", "Up to 5 questions of at most 45 characters."],
+  ["Bu başvuru zaten sonuçlanmış.", "This application was already handled."],
+  ["✅ Başvuru paneli gönderildi.", "✅ Application panel sent."],
+  ["✅ Başvurun gönderildi.", "✅ Your application was sent."],
+  ["✅ Başvuru kabul edildi.", "✅ Application accepted."],
+  ["❌ Başvuru reddedildi.", "❌ Application rejected."],
+  ["**{}** sunucusundaki başvurun kabul edildi! 🎉", "Your application in **{}** was accepted! 🎉"],
+  ["**{}** sunucusundaki başvurun reddedildi.", "Your application in **{}** was rejected."],
+  ["Başvurmak için butona bas.", "Press the button to apply."],
+  ["Destek talebi açmak için butona bas.", "Press the button to open a support ticket."],
+  ["Sorununu yaz; yetkililer ilgilenecek.", "Describe your issue; staff will help."],
+  ["🔒 Kanal kilitlendi.", "🔒 Channel locked."],
+  ["🔓 Kanal açıldı.", "🔓 Channel unlocked."],
+  ["✅ Yavaş mod güncellendi.", "✅ Slow mode updated."],
+  ["🧹 {} mesaj silindi.", "🧹 {} messages deleted."],
+  ["✅ Ayar kaydedildi.", "✅ Setting saved."],
+  ["✅ Raid modu kapatıldı.", "✅ Raid mode disabled."],
+  ["✅ Panel gönderildi.", "✅ Panel sent."],
+  ["✅ Ticket açıldı: {}", "✅ Ticket opened: {}"],
+  ["🔒 Ticket 5 saniye içinde silinecek.", "🔒 The ticket will be deleted in 5 seconds."],
+  ["✅ Çekiliş başladı. Mesaj ID: {}", "✅ Giveaway started. Message ID: {}"],
+  ["✅ İşlem tamam.", "✅ Done."],
+  ["✅ Tamam.", "✅ Done."],
+  ["Çekilişten ayrıldın.", "You left the giveaway."],
+  ["🎉 Çekilişe katıldın!", "🎉 You joined the giveaway!"],
+  ["✅ Market güncellendi.", "✅ Shop updated."],
+  ["✅ **{}** satın alındı.", "✅ You bought **{}**."],
+  ["✅ {} 🪙 aktarıldı.", "✅ Moved {} 🪙."],
+  ["💸 {} kullanıcısına {} 🪙 gönderildi.", "💸 Sent {1} 🪙 to {0}."],
+  ["🎁 Günlük ödül: **{}** 🪙 kazandın!", "🎁 Daily reward: you got **{}** 🪙!"],
+  ["💼 Mesai: **{}** 🪙 kazandın!", "💼 Work: you earned **{}** 🪙!"],
+  ["{}: **{}** 🪙 kazandın!", "{0}: you got **{1}** 🪙!"],
+  ["💤 AFK oldun: {}", "💤 You are now AFK: {}"],
+  ["AFK modun kapatıldı.", "Your AFK mode was removed."],
+  ["✅ Tepki rolü güncellendi.", "✅ Reaction role updated."],
+  ["✅ Anket oluşturuldu.", "✅ Poll created."],
+  ["✅ Önerin gönderildi.", "✅ Suggestion sent."],
+  ["✅ Sonuç işlendi.", "✅ Result saved."],
+  ["✅ {} eklendi.", "✅ {} added."],
+  ["✅ {} çıkarıldı.", "✅ {} removed."],
+  ["✅ **{}** eklendi.", "✅ **{}** added."],
+  ["✅ **{}** silindi.", "✅ **{}** deleted."],
+  ["✅ Açıldı.", "✅ Enabled."],
+  ["❌ Kapatıldı.", "❌ Disabled."],
+  ["✅ Küfür engel açıldı.", "✅ Profanity filter enabled."],
+  ["❌ Küfür engel kapatıldı.", "❌ Profanity filter disabled."],
+  ["✅ Kelime eklendi.", "✅ Word added."],
+  ["✅ Kelime silindi.", "✅ Word removed."],
+  ["Ek kelime yok. Hazır liste etkin.", "No extra words. The built-in list is active."],
+  ["Eklediğin kelimeler: {}", "Your words: {}"],
+  ["✅ {} günden yeni hesaplar atılacak.", "✅ Accounts newer than {} days will be kicked."],
+  ["✅ Duyuru gönderildi.", "✅ Announcement sent."],
+  ["✅ {} üyesi {} rolünü aldı.", "✅ {0} received {1}."],
+  ["✅ {} üyesi {} rolünü kaybetti.", "✅ {0} lost {1}."],
+  ["✅ {} üyesinin adı değişti.", "✅ Nickname of {} changed."],
+  ["🎵 Eklendi: **{}**", "🎵 Added: **{}**"],
+  ["🔁 Döngü açık.", "🔁 Loop on."],
+  ["🔁 Döngü kapalı.", "🔁 Loop off."],
+  ["Çalan: {}", "Now playing: {}"],
+  ["⭐ {} bir itibar puanı kazandı! Toplam: **{}**", "⭐ {0} got a reputation point! Total: **{1}**"],
+  ["⏰ Tamam, {} hatırlatacağım.", "⏰ OK, I will remind you {}."],
+  ["⏰ {} Hatırlatma: {}", "⏰ {0} Reminder: {1}"],
+  ["🤔 Seçimim: **{}**", "🤔 I choose: **{}**"],
+  ["Kesinlikle evet.", "Definitely yes."],
+  ["Büyük ihtimalle.", "Most likely."],
+  ["Şimdi söyleyemem.", "Cannot say now."],
+  ["Pek sanmıyorum.", "I doubt it."],
+  ["Hayır.", "No."],
+  ["Tekrar sor.", "Ask again."],
+  ["🎱 {}", "🎱 {}"],
+  ["Kelime: **{}**", "Words: **{}**"],
+  ["Karakter: **{}**", "Characters: **{}**"],
+  ["Toplam üye: **{}**", "Total members: **{}**"],
+  ["Rol yok.", "No roles."],
+  ["Sunucu: **{}**", "Servers: **{}**"],
+  ["Komut: **{}**", "Commands: **{}**"],
+  ["Çalışma süresi: **{} sa {} dk**", "Uptime: **{}h {}m**"],
+  ["[Botu sunucuna ekle]({})", "[Add the bot to your server]({})"],
+  ["Şans: **%{}**", "Luck: **{}%**"],
+  ["Havalılık: **%{}**", "Coolness: **{}%**"],
+  ["Enerji: **%{}**", "Energy: **{}%**"],
+  ["🏆 Kazanan: {}", "🏆 Winner: {}"],
+  ["{} → {}: sarıldı 🤗", "{0} hugged {1} 🤗"],
+  ["{} → {}: şakadan bir tokat attı 👋", "{0} playfully slapped {1} 👋"],
+  ["{} → {}: beşlik çaktı ✋", "{0} high-fived {1} ✋"],
+  ["{} → {}: dürttü 👉", "{0} poked {1} 👉"],
+  ["{} → {}: alkışladı 👏", "{0} applauded {1} 👏"],
+  ["{} → {}: selam gönderdi 👋", "{0} said hi to {1} 👋"],
+  ["{} → {}: bir çay ısmarladı 🍵", "{0} bought {1} a tea 🍵"],
+  ["{} → {}: bir kahve ısmarladı ☕", "{0} bought {1} a coffee ☕"],
+  ["⬆️ Daha büyük!", "⬆️ Higher!"],
+  ["⬇️ Daha küçük!", "⬇️ Lower!"],
+  ["🎉 Doğru! Sayı **{}**, {}. denemede bulundu.", "🎉 Correct! **{0}**, found in {1} tries."],
+  ["Ad: **{}**", "Name: **{}**"],
+  ["Oluşturma: {}", "Created: {}"],
+  ["Üye: {}", "Members: {}"],
+  ["Renk: {}", "Color: {}"],
+  ["Sahip: {}", "Owner: {}"],
+  ["Kanal: {}", "Channels: {}"],
+  ["Rol: {}", "Roles: {}"],
+  ["Kuruluş: {}", "Founded: {}"],
+  ["Hesap: {}", "Account: {}"],
+  ["Katılım: {}", "Joined: {}"],
+  ["Roller: {}", "Roles: {}"],
+  ["Seviye: **{}**", "Level: **{}**"],
+  ["İtibar: ⭐ {}", "Reputation: ⭐ {}"],
+  ["Sıra: #{}", "Rank: #{}"],
+  ["Cüzdan: **{}** 🪙", "Wallet: **{}** 🪙"],
+  ["Henüz veri yok.", "No data yet."],
+  ["Henüz yok.", "None yet."],
+  ["Market boş.", "The shop is empty."],
+  ["Boş", "Empty"],
+  ["Yok", "None"],
+  ["Uyarı yok.", "No warnings."],
+  ["{} (N! yok)", "{} (no N!)"],
+  ["Hoş geldin: {}", "Welcome: {}"],
+  ["Ayrılma: {}", "Leave: {}"],
+  ["Öneri: {}", "Suggestions: {}"],
+  ["Otorol: {}", "Auto role: {}"],
+  ["Yeni hesap sınırı: kapalı", "New account limit: off"],
+  ["Yeni hesap sınırı: {} gün", "New account limit: {} days"],
+  ["✅ Açık", "✅ On"],
+  ["❌ Kapalı", "❌ Off"],
+  ["🤬 Küfür", "🤬 Profanity"],
+  ["✉️ Davet", "✉️ Invite"],
+  ["Kazanan sayısı: {}", "Winners: {}"],
+  ["Katılımcı: {}", "Entries: {}"],
+  ["Sona erdi", "Ended"],
+  ["Bitiş: {}", "Ends: {}"],
+  ["Düzenleyen: {}", "Host: {}"],
+  ["🎊 Tebrikler {}! Ödül: **{}**", "🎊 Congrats {0}! Prize: **{1}**"],
+  ["😢 **{}** çekilişine katılan olmadı.", "😢 Nobody joined **{}**."],
+  ["{}, davet bağlantısı engellendi.", "{}, invite link blocked."],
+  ["{}, bağlantı engellendi.", "{}, link blocked."],
+  ["{}, küfür engellendi.", "{}, profanity blocked."],
+  ["{}, aşırı büyük harf engellendi.", "{}, excessive caps blocked."],
+  ["{}, emoji spamı engellendi.", "{}, emoji spam blocked."],
+  ["{}, spam engellendi.", "{}, spam blocked."],
+  ["{}, toplu etiketleme engellendi.", "{}, mass mention blocked."],
+  ["{}, **{}. seviyeye** ulaştın!", "{0}, you reached **level {1}**!"],
+  ["👋 {}, **{}** sunucusuna hoş geldin! Üye sayısı: {}", "👋 {0}, welcome to **{1}**! Members: {2}"],
+  ["🚪 **{}** aramızdan ayrıldı. Üye sayısı: {}", "🚪 **{0}** left us. Members: {1}"],
+  ["Damlaya damlaya göl olur.", "Drop by drop, a lake is formed."],
+  ["Sabreden derviş muradına ermiş.", "Good things come to those who wait."],
+  ["Bir elin nesi var, iki elin sesi var.", "Two hands are better than one."],
+  ["Ağaç yaşken eğilir.", "As the twig is bent, so grows the tree."],
+  ["Ne ekersen onu biçersin.", "You reap what you sow."],
+  ["Ahtapotların üç kalbi vardır.", "Octopuses have three hearts."],
+  ["Venüs’te bir gün, bir Venüs yılından uzundur.", "A day on Venus is longer than its year."],
+  ["Muz botanik olarak bir üzümsü meyvedir.", "Botanically, a banana is a berry."],
+  ["Bal uygun saklanırsa çok uzun süre bozulmaz.", "Properly stored honey lasts a very long time."],
+  ["Işık Güneş’ten Dünya’ya yaklaşık 8 dakikada gelir.", "Sunlight takes about 8 minutes to reach Earth."],
+  ["Bir bardak su iç.", "Drink a glass of water."],
+  ["Kısa bir yürüyüşe çık.", "Take a short walk."],
+  ["Bugün bir arkadaşını ara.", "Call a friend today."],
+  ["Ekrana biraz ara ver.", "Take a screen break."],
+  ["Büyük işi küçük parçalara böl.", "Split big tasks into small ones."],
+  ["Enerjin harika!", "Your energy is great!"],
+  ["Bugün çok iyi iş çıkarıyorsun.", "You are doing great today."],
+  ["Sunucunun neşesisin.", "You are the joy of this server."],
+  ["Fikirlerin gerçekten değerli.", "Your ideas really matter."],
+  ["Gülüşün bulaşıcı.", "Your smile is contagious."],
+  ["Yakında güzel bir haber alacaksın.", "Good news is coming soon."],
+  ["Bir yol görünüyor, hayırlı olsun.", "A journey awaits you."],
+  ["Eski bir arkadaş seni arayabilir.", "An old friend may call."],
+  ["Bu hafta şans senden yana.", "Luck is on your side this week."],
+  ["Küçük bir sürpriz kapıda.", "A small surprise is near."],
+  ["Başlamak bitirmenin yarısıdır.", "Starting is half of finishing."],
+  ["Yavaş gitsen de durma.", "Go slow but do not stop."],
+  ["Dünkü senden bir adım öndesin.", "You are a step ahead of yesterday."],
+  ["Denemekten vazgeçme.", "Never stop trying."],
+  ["Küçük adımlar da ilerlemedir.", "Small steps are still progress."],
+  ["Ben giderim o gider. ||Gölge||", "It follows wherever I go. ||Shadow||"],
+  ["Dal üstünde kilitli sandık. ||Ceviz||", "A locked chest on a branch. ||Walnut||"],
+  ["Ağzı var dili yok. ||Fırın||", "Has a mouth but no tongue. ||Oven||"],
+  ["Kat kat döşek, bunu bilmeyen eşek değil, acemi aşçı. ||Lahana||", "Layer upon layer, green and round. ||Cabbage||"],
+  ["Uzaktan baktım hiç yok, yanına vardım pek çok. ||Karınca||", "None from afar, many up close. ||Ants||"],
+  ["Uçmak mı, görünmez olmak mı?", "Fly or be invisible?"],
+  ["Hep yaz mı, hep kış mı?", "Always summer or always winter?"],
+  ["Geçmişe mi, geleceğe mi gitmek?", "Visit the past or the future?"],
+  ["Deniz mi, dağ mı?", "Sea or mountains?"],
+  ["Müziksiz mi, filmsiz mi yaşamak?", "Live without music or without movies?"],
+  ["Programcı neden gözlük takar? Çünkü C# göremez.", "Why do programmers wear glasses? Because they cannot C#."],
+  ["Temel bilgisayara sormuş: Beni hatırlıyor musun? Bilgisayar: Belleğim yetersiz.", "I asked my computer: remember me? It said: out of memory."],
+  ["İki bit karşılaşmış. Biri: Hasta mısın? Diğeri: Hayır, biraz ters döndüm.", "Two bits meet. \"Are you ill?\" \"No, just a bit flipped.\""],
+  ["Kod çalışmıyor, neden bilmiyorum. Kod çalışıyor, neden bilmiyorum.", "The code fails, I don't know why. The code works, I don't know why."],
+  ["🔞 İlk buluşmada yaptığın en büyük hata neydi?", "🔞 What was your biggest first-date mistake?"],
+  ["🔞 Flört ederken en çok hangi özellik seni etkiler?", "🔞 What attracts you most when flirting?"],
+  ["🔞 Bir eski sevgiline gece mesaj attın mı?", "🔞 Have you texted an ex at night?"],
+  ["🔞 Hiç birinden hoşlanıyormuş gibi yaptın mı?", "🔞 Have you ever faked a crush?"],
+  ["🔞 En utanç verici flört anın hangisi?", "🔞 Your most embarrassing dating moment?"],
+  ["🔞 Gruba en iddialı tanışma cümleni yaz.", "🔞 Post your boldest pickup line."],
+  ["🔞 Aşk hayatını bir film adıyla özetle.", "🔞 Sum up your love life with a movie title."],
+  ["🔞 Hayalindeki randevuyu üç cümleyle anlat.", "🔞 Describe your dream date in three sentences."],
+  ["🔞 Sohbette birine abartılı bir iltifat et.", "🔞 Give someone an over-the-top compliment."],
+  ["🔞 En kötü flört taktiğini itiraf et.", "🔞 Confess your worst flirting tactic."],
+  ["🛡️ Moderasyon", "🛡️ Moderation"],
+  ["🔒 Güvenlik", "🔒 Security"],
+  ["⚙️ Yönetim", "⚙️ Management"],
+  ["💰 Ekonomi & Seviye", "💰 Economy & Levels"],
+  ["🎰 Kumar (sanal para)", "🎰 Gambling (virtual coins)"],
+  ["🎮 Eğlence", "🎮 Fun"],
+  ["📜 İçerik", "📜 Content"],
+  ["🤝 Etkileşim", "🤝 Social"],
+  ["🔤 Araçlar", "🔤 Tools"],
+  ["ℹ️ Bilgi & Topluluk", "ℹ️ Info & Community"],
+  ["★ olanlar hem / hem N! ile, ● olanlar yalnızca N! ile çalışır.", "★ works with / and N!, ● works with N! only."],
+  ["Dil değiştirmek için: /dil", "Change language: /dil"],
+];
+const exact = new Map(), patterns = [];
+for (const [from, to] of EN) {
+  if (!from.includes('{}')) { exact.set(from, to); continue; }
+  const source = from.split('{}').map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([\\s\\S]*?)');
+  patterns.push([new RegExp(`^${source}$`), to, from.replaceAll('{}', '').length]);
+}
+patterns.sort((a, b) => b[2] - a[2]); // en belirgin kalıp önce
+function english(text) {
+  if (!text) return text;
+  if (exact.has(text)) return exact.get(text);
+  if (text.includes('\n')) return text.split('\n').map(english).join('\n');
+  for (const [re, to] of patterns) {
+    const m = text.match(re);
+    if (!m) continue;
+    let n = 1;
+    return to.replace(/\{(\d?)\}/g, (_, x) => english(m[x === '' ? n++ : Number(x) + 1]));
+  }
+  return text;
+}
+function translate(payload) {
+  if (typeof payload === 'string') return english(payload);
+  const out = { ...payload };
+  if (out.content) out.content = english(out.content);
+  if (out.embeds) out.embeds = out.embeds.map((raw) => {
+    const e = { ...(raw.toJSON ? raw.toJSON() : raw) };
+    if (e.title) e.title = english(e.title);
+    if (e.description) e.description = english(e.description);
+    if (e.fields) e.fields = e.fields.map((f) => ({ ...f, name: english(f.name), value: english(f.value) }));
+    return e;
+  });
+  if (out.components) out.components = out.components.map((r) => {
+    const data = r.toJSON ? r.toJSON() : r;
+    return { ...data, components: data.components.map((b) => (b.label ? { ...b, label: english(b.label) } : b)) };
+  });
+  return out;
+}
+const loc = async (g, payload) => ((await cfg(g)).lang === 'en' ? translate(payload) : payload);
+
 /* ───────────── Yardımcılar ───────────── */
 const embed = (title, desc, color = 0x5865f2) => {
   const e = new EmbedBuilder().setTitle(title).setColor(color).setTimestamp();
@@ -132,7 +563,7 @@ async function sendTo(guild, channelId, payload) {
   if (!channelId) return null;
   const ch = await guild.channels.fetch(channelId).catch(() => null);
   if (!ch?.isTextBased()) return null;
-  return ch.send(payload).catch((err) => { console.error('Mesaj gönderilemedi:', err.message); return null; });
+  return ch.send(await loc(guild.id, payload)).catch((err) => { console.error('Mesaj gönderilemedi:', err.message); return null; });
 }
 const log = async (guild, title, desc, files) => sendTo(guild, (await cfg(guild.id)).logChannel, { embeds: [embed(`📋 ${title}`, desc, 0x99aab5)], files });
 
@@ -278,8 +709,9 @@ cmd('ayar', 'Sunucu ayarları', (d) => {
   sub(d, 'otorol', 'Yeni üyelere rol (boş = kapat)', opt('Role', 'rol', 'Rol', false));
   sub(d, 'log', 'Log kanalı', textChannel());
   sub(d, 'oneri', 'Öneri kanalı', textChannel());
-  sub(d, 'ticket', 'Ticket kategorisi ve destek rolü', opts(
-    opt('Channel', 'kategori', 'Kategori', true, (o) => o.addChannelTypes(ChannelType.GuildCategory)), opt('Role', 'rol', 'Destek rolü')));
+  sub(d, 'ticket', 'Ticket kategorisi ve destek rolleri', opts(
+    opt('Channel', 'kategori', 'Kategori', true, (o) => o.addChannelTypes(ChannelType.GuildCategory)), opt('Role', 'rol', 'Destek rolü'),
+    ...[2, 3, 4, 5].map((n) => opt('Role', `rol${n}`, `${n}. destek rolü`, false))));
   sub(d, 'koruma', 'Koruma sistemleri', opts(
     opt('Boolean', 'antispam', 'Anti-spam', false), opt('Boolean', 'antilink', 'Anti-link', false), opt('Boolean', 'antiinvite', 'Anti-invite', false), opt('Boolean', 'antiraid', 'Anti-raid', false),
     opt('Integer', 'raid_limiti', '10 saniyede katılım sınırı', false, (o) => o.setMinValue(3).setMaxValue(50)),
@@ -302,7 +734,7 @@ cmd('ayar', 'Sunucu ayarları', (d) => {
     const r = o.getRole('rol'); if (r) checkRole(i, r); $set.autoRole = r?.id || null;
   } else if (s === 'log') $set.logChannel = o.getChannel('kanal').id;
   else if (s === 'oneri') $set.suggestChannel = o.getChannel('kanal').id;
-  else if (s === 'ticket') { $set.ticketCategory = o.getChannel('kategori').id; $set.ticketRole = o.getRole('rol').id; }
+  else if (s === 'ticket') { $set.ticketCategory = o.getChannel('kategori').id; $set.ticketRoles = [...new Set(['rol', 'rol2', 'rol3', 'rol4', 'rol5'].map((n) => o.getRole(n)?.id).filter((id) => id && id !== g))]; if (!$set.ticketRoles.length) fail('Bu rol dağıtılamaz.'); }
   else if (s === 'koruma') {
     for (const [name, key] of [['antispam', 'antiSpam'], ['antilink', 'antiLink'], ['antiinvite', 'antiInvite'], ['antiraid', 'antiRaid']]) if (o.getBoolean(name) !== null) $set[key] = o.getBoolean(name);
     if (o.getInteger('raid_limiti')) $set.raidLimit = o.getInteger('raid_limiti');
@@ -339,14 +771,15 @@ cmd('ticket-panel', 'Ticket açma paneli gönderir', textChannel('kanal', false)
   await need(i, P.ManageGuild);
   if (!(await cfg(i.guildId)).ticketCategory) fail('Önce /ayar ticket kullan.');
   const ch = i.options.getChannel('kanal') || i.channel;
-  await ch.send({ embeds: [embed('🎫 Destek', 'Destek talebi açmak için butona bas.')], components: [row(button('ticket:open', 'Ticket Aç'))] });
+  await ch.send(await loc(i.guildId, { embeds: [embed('🎫 Destek', 'Destek talebi açmak için butona bas.')], components: [row(button('ticket:open', 'Ticket Aç'))] }));
   await say(i, '✅ Panel gönderildi.');
 }, { admin: true, ephemeral: true });
 
 async function ticketOpen(i) {
   await i.deferReply({ flags: E });
   const c = await cfg(i.guildId), g = i.guildId, u = i.user.id;
-  if (!c.ticketCategory || !c.ticketRole) fail('Ticket sistemi ayarlanmamış.');
+  const roles = c.ticketRoles || (c.ticketRole ? [c.ticketRole] : []);
+  if (!c.ticketCategory || !roles.length) fail('Ticket sistemi ayarlanmamış.');
   const old = await col('tickets').findOne({ g, u });
   if (old?.channel && await i.guild.channels.fetch(old.channel).catch(() => null)) fail(`Zaten açık ticketin var: <#${old.channel}>`);
   if (old) await col('tickets').deleteOne({ _id: old._id });
@@ -355,10 +788,10 @@ async function ticketOpen(i) {
     const allow = [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles];
     const ch = await i.guild.channels.create({
       name: `ticket-${i.user.username}`.slice(0, 90), type: ChannelType.GuildText, parent: c.ticketCategory,
-      permissionOverwrites: [{ id: g, deny: [P.ViewChannel] }, { id: u, allow }, { id: c.ticketRole, allow }, { id: client.user.id, allow: [...allow, P.ManageChannels] }],
+      permissionOverwrites: [{ id: g, deny: [P.ViewChannel] }, { id: u, allow }, ...roles.map((id) => ({ id, allow })), { id: client.user.id, allow: [...allow, P.ManageChannels] }],
     });
     await col('tickets').updateOne({ g, u }, { $set: { channel: ch.id } });
-    await ch.send({ content: `${i.user} <@&${c.ticketRole}>`, allowedMentions: { users: [u], roles: [c.ticketRole] }, embeds: [embed('🎫 Ticket', 'Sorununu yaz; yetkililer ilgilenecek.')], components: [row(button('ticket:close', 'Kapat', ButtonStyle.Danger))] });
+    await ch.send(await loc(g, { content: `${i.user} ${roles.map((id) => `<@&${id}>`).join(' ')}`, allowedMentions: { users: [u], roles }, embeds: [embed('🎫 Ticket', 'Sorununu yaz; yetkililer ilgilenecek.')], components: [row(button('ticket:close', 'Kapat', ButtonStyle.Danger))] }));
     await say(i, `✅ Ticket açıldı: ${ch}`);
   } catch (err) { await col('tickets').deleteOne({ g, u }); throw err; }
 }
@@ -366,7 +799,7 @@ async function ticketClose(i) {
   await i.deferReply();
   const t = await col('tickets').findOne({ g: i.guildId, channel: i.channelId }) || fail('Bu kanal bir ticket değil.');
   const c = await cfg(i.guildId);
-  if (i.user.id !== t.u && !i.member.roles.cache.has(c.ticketRole) && !await isStaff(i.member)) fail('Bu ticketi kapatamazsın.');
+  if (i.user.id !== t.u && !(c.ticketRoles || [c.ticketRole]).some((id) => i.member.roles.cache.has(id)) && !await isStaff(i.member)) fail('Bu ticketi kapatamazsın.');
   const lines = []; let before;
   for (let n = 0; n < 10; n++) {
     const batch = await i.channel.messages.fetch({ limit: 100, before });
@@ -391,9 +824,9 @@ async function endGiveaway(id, reroll = false) {
   const ch = await client.channels.fetch(g.channel).catch(() => null);
   if (!ch) return true;
   const msg = await ch.messages.fetch(g.message).catch(() => null);
-  await msg?.edit({ embeds: [gwEmbed(g)], components: [] }).catch(console.error);
+  await msg?.edit(await loc(g.g, { embeds: [gwEmbed(g)], components: [] })).catch(console.error);
   const w = draw(g.users, g.winners);
-  await ch.send({ content: w.length ? `🎊 Tebrikler ${w.map((x) => `<@${x}>`).join(', ')}! Ödül: **${g.prize}**` : `😢 **${g.prize}** çekilişine katılan olmadı.`, allowedMentions: { users: w } });
+  await ch.send(await loc(g.g, { content: w.length ? `🎊 Tebrikler ${w.map((x) => `<@${x}>`).join(', ')}! Ödül: **${g.prize}**` : `😢 **${g.prize}** çekilişine katılan olmadı.`, allowedMentions: { users: w } }));
   return true;
 }
 cmd('cekilis', 'Çekiliş sistemi', (d) => {
@@ -406,7 +839,7 @@ cmd('cekilis', 'Çekiliş sistemi', (d) => {
   const s = i.options.getSubcommand();
   if (s === 'baslat') {
     const g = { _id: new ObjectId(), g: i.guildId, channel: i.channelId, prize: i.options.getString('odul'), winners: i.options.getInteger('kazanan') || 1, end: Date.now() + i.options.getInteger('dakika') * 60000, host: i.user.id, users: [], ended: false };
-    const msg = await i.channel.send({ embeds: [gwEmbed(g)], components: [row(button(`gw:${g._id}`, '🎉 Katıl / Ayrıl'))] });
+    const msg = await i.channel.send(await loc(i.guildId, { embeds: [gwEmbed(g)], components: [row(button(`gw:${g._id}`, '🎉 Katıl / Ayrıl'))] }));
     await col('giveaways').insertOne({ ...g, message: msg.id });
     return say(i, `✅ Çekiliş başladı. Mesaj ID: \`${msg.id}\``);
   }
@@ -420,7 +853,7 @@ async function gwJoin(i, id) {
   const g = await col('giveaways').findOne(q) || fail('Bu çekiliş sona erdi.');
   const joined = g.users.includes(i.user.id);
   const next = await col('giveaways').findOneAndUpdate(q, joined ? { $pull: { users: i.user.id } } : { $addToSet: { users: i.user.id } }, { returnDocument: 'after' });
-  if (next) await i.message.edit({ embeds: [gwEmbed(next)] });
+  if (next) await i.message.edit(await loc(i.guildId, { embeds: [gwEmbed(next)] }));
   await say(i, joined ? 'Çekilişten ayrıldın.' : '🎉 Çekilişe katıldın!');
 }
 
@@ -466,12 +899,6 @@ cmd('transfer', 'Para gönder', opts(user(), amount), async (i) => {
   try { await change(i.guildId, u.id, {}, { $inc: { cash: n } }); }
   catch (err) { await change(i.guildId, i.user.id, {}, { $inc: { cash: n } }); throw err; }
   await say(i, `💸 ${u} kullanıcısına ${n} 🪙 gönderildi.`);
-});
-cmd('bahis', 'Sanal para ile yazı tura bahsi', opts(amount, opt('String', 'yuz', 'Seçim', true, (o) => o.addChoices({ name: 'Yazı', value: 'Yazı' }, { name: 'Tura', value: 'Tura' }))), async (i) => {
-  const n = i.options.getInteger('miktar'), side = pick(['Yazı', 'Tura']), win = side === i.options.getString('yuz');
-  await member(i.guildId, i.user.id);
-  await change(i.guildId, i.user.id, { cash: { $gte: n } }, { $inc: { cash: win ? n : -n } }) || fail('Yetersiz bakiye.');
-  await say(i, `🪙 ${side}! ${win ? `Kazandın: +${n}` : `Kaybettin: -${n}`}`);
 });
 cmd('market', 'Sunucu marketi', (d) => {
   sub(d, 'liste', 'Ürünler');
@@ -707,30 +1134,26 @@ cmd('muzik', 'Müzik sistemi', (d) => {
 const CATEGORIES = {
   '🔒 Güvenlik': ['guvenlik', 'kufurengel', 'spamengel', 'linkengel', 'davetengel', 'capsengel', 'emojiengel', 'antinuke', 'hesapyasi'],
   '🛡️ Moderasyon': ['ban', 'unban', 'kick', 'timeout', 'warn', 'clear', 'yavasmod', 'kilit', 'raid-kapat', 'rol', 'nick'],
-  '⚙️ Yönetim': ['ayar', 'yetkili', 'ticket-panel', 'cekilis', 'tepkirol', 'ozelkomut', 'duyuru'],
-  '💰 Ekonomi & Seviye': ['bakiye', 'gunluk', 'haftalik', 'calis', 'balik', 'maden', 'avlan', 'dilen', 'yatir', 'cek', 'transfer', 'bahis', 'slot', 'market', 'seviye', 'siralama', 'rep'],
-  '🎮 Eğlence': ['zar', 'yazitura', '8top', 'saka', 'tkm', 'sec', 'duello', 'ask-olc', 'sans-olc', 'havali-olc', 'enerji-olc', 'sayitahmin', 'rulet', 'yetiskin'],
+  '⚙️ Yönetim': ['ayar', 'yetkili', 'ticket-panel', 'cekilis', 'tepkirol', 'ozelkomut', 'duyuru', 'basvuru', 'dil', 'panel'],
+  '💰 Ekonomi & Seviye': ['bakiye', 'gunluk', 'haftalik', 'calis', 'balik', 'maden', 'avlan', 'dilen', 'yatir', 'cek', 'transfer', 'soy', 'paraver', 'market', 'seviye', 'siralama', 'rep'],
+  '🎮 Eğlence': ['zar', 'yazitura', '8top', 'saka', 'tkm', 'sec', 'duello', 'ask-olc', 'sans-olc', 'havali-olc', 'enerji-olc', 'sayitahmin', 'yetiskin'],
+  '🎰 Kumar (sanal para)': ['slot', 'bahis', 'rulet', 'cark', 'yaris', 'kazikazan'],
   '📜 İçerik': ['soz', 'bilgi', 'tavsiye', 'iltifat', 'fal', 'motivasyon', 'bilmece', 'hangisi'],
   '🤝 Etkileşim': ['saril', 'tokat', 'cak', 'durt', 'alkisla', 'selam', 'cay', 'kahve'],
   '🔤 Araçlar': ['ters', 'buyuk', 'kucuk', 'aralikli', 'emojiyazi', 'say-kelime', 'hesapla'],
   'ℹ️ Bilgi & Topluluk': ['yardim', 'ping', 'botbilgi', 'davet', 'saat', 'avatar', 'kullanici', 'sunucu', 'sunucu-resmi', 'uye-sayisi', 'roller', 'rol-bilgi', 'kanal-bilgi', 'afk', 'hatirlat', 'anket', 'oneri'],
   '🎵 Müzik': ['muzik'],
 };
-cmd('yardim', 'Komut listesi', null, (i) => {
-  const e = embed('📖 Yardım Menüsü', `**${commands.size}** komut hazır.\n\`/\` ile hepsini, ★ olanları \`N!\` ile de kullanabilirsin.`);
+cmd('yardim', 'Komut listesi', null, async (i) => {
+  const en = (await cfg(i.guildId)).lang === 'en';
+  const e = embed('📖 Yardım Menüsü', '★ olanlar hem / hem N! ile, ● olanlar yalnızca N! ile çalışır.\nDil değiştirmek için: /dil');
   if (client.user) e.setThumbnail(client.user.displayAvatarURL());
-  e.addFields(Object.entries(CATEGORIES).map(([name, list]) => ({ name, value: list.map((n) => `\`${n}\`${PREFIXED.has(n) ? '★' : ''}`).join(' · ') })));
+  const label = (n) => `\`${(en && ENGLISH[n]) || n}\`${PREFIX_ONLY.has(n) ? '●' : PREFIXED.has(n) ? '★' : ''}`;
+  e.addFields(Object.entries(CATEGORIES).map(([name, list]) => ({ name, value: list.map(label).join(' · ') })));
   return i.editReply({ embeds: [e] });
 }, { ephemeral: true });
 
 /* ───────────── Ek özellikler: slot, itibar, hatırlatıcı, aşk ölçer, ping ───────────── */
-cmd('slot', 'Sanal para ile slot (3 aynı: 10 kat, 2 aynı: iade)', amount, async (i) => {
-  const n = i.options.getInteger('miktar'), r = [0, 1, 2].map(() => pick(['🍒', '🍋', '🔔', '⭐', '💎']));
-  const same = new Set(r).size, net = same === 1 ? n * 9 : same === 2 ? 0 : -n;
-  await member(i.guildId, i.user.id);
-  await change(i.guildId, i.user.id, { cash: { $gte: n } }, { $inc: { cash: net } }) || fail('Yetersiz bakiye.');
-  await say(i, `🎰 ${r.join(' | ')}\n${net > 0 ? `Kazandın: +${net} 🪙` : net === 0 ? 'Paran iade edildi.' : `Kaybettin: -${n} 🪙`}`);
-});
 cmd('rep', 'Birine itibar puanı ver (günde 1)', user(), async (i) => {
   const u = i.options.getUser('kullanici'), now = Date.now();
   if (u.bot || u.id === i.user.id) fail('Kendine veya bota puan veremezsin.');
@@ -932,26 +1355,237 @@ quick('sayitahmin', '🔢 Sayı Tahmin', '1-100 arası tutulan sayıyı bul', op
   secrets.delete(i.channelId);
   return say(i, `🎉 Doğru! Sayı **${n}**, ${g.tries}. denemede bulundu.`);
 });
-quick('rulet', '🎡 Rulet', 'Sanal para ile rulet', opts(amount, opt('String', 'renk', 'Renk', true, (o) => o.addChoices({ name: 'Kırmızı', value: 'kirmizi' }, { name: 'Siyah', value: 'siyah' }, { name: 'Yeşil', value: 'yesil' }))), async (i) => {
-  const n = i.options.getInteger('miktar'), pickd = i.options.getString('renk'), roll = rnd(0, 36);
-  const color = roll === 0 ? 'yesil' : roll % 2 ? 'kirmizi' : 'siyah';
-  const net = color === pickd ? n * (color === 'yesil' ? 13 : 1) : -n;
-  await member(i.guildId, i.user.id);
-  await change(i.guildId, i.user.id, { cash: { $gte: n } }, { $inc: { cash: net } }) || fail('Yetersiz bakiye.');
-  await say(i, `${{ kirmizi: '🔴', siyah: '⚫', yesil: '🟢' }[color]} ${roll}\n${net > 0 ? `Kazandın: +${net}` : `Kaybettin: -${n}`} 🪙`);
-}, 0xfee75c);
 quick('kanal-bilgi', '#️⃣ Kanal Bilgisi', 'Bu kanalın bilgileri', null, (i) => say(i, `Ad: **${i.channel.name}**\nID: \`${i.channelId}\`\nOluşturma: ${ts(i.channel.createdTimestamp)}`), 0x5865f2);
 cmd('rol-bilgi', 'Rol bilgisi', opt('Role', 'rol', 'Rol'), (i) => {
   const r = i.options.getRole('rol');
   return i.editReply({ embeds: [embed(`🎭 ${r.name}`, `ID: \`${r.id}\`\nÜye: ${r.members.size}\nRenk: ${r.hexColor}\nOluşturma: ${ts(r.createdTimestamp)}`)] });
 });
 
+/* ───────────── Kumar: OwO tarzı animasyonlu (yalnızca sanal para) ───────────── */
+const MAX_BET = 250000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stake = opt('String', 'miktar', 'Bahis miktarı veya hepsi', true, (o) => o.setMaxLength(10));
+const isEn = async (i) => (await cfg(i.guildId)).lang === 'en';
+async function takeBet(i) {
+  const raw = i.options.getString('miktar').toLocaleLowerCase('tr');
+  const d = await member(i.guildId, i.user.id);
+  const n = ['hepsi', 'all'].includes(raw) ? Math.min(d.cash, MAX_BET) : /^\d+$/.test(raw) ? Number(raw) : fail('Bahis bir sayı ya da hepsi olmalı.');
+  if (n > MAX_BET) fail('En fazla 250000 bahis yapabilirsin.');
+  if (n < 1) fail('Yetersiz bakiye.');
+  return n;
+}
+// Sonuç önce atomik olarak işlenir, animasyon sonra gösterilir
+async function settle(i, n, payout) {
+  await change(i.guildId, i.user.id, { cash: { $gte: n } }, { $inc: { cash: payout - n } }) || fail('Yetersiz bakiye.');
+}
+async function spin(i, frames) {
+  for (let k = 0; k < frames.length; k++) {
+    if (k) await sleep(900);
+    await i.editReply({ content: frames[k] });
+  }
+}
+const who = (i) => i.user.displayName || i.user.username;
+const money = (n) => n.toLocaleString('en-US');
+const outcome = (en, n, payout) => (payout > 0 ? (en ? `and won 💵 **${money(payout)}**` : `ve 💵 **${money(payout)}** kazandın`) : (en ? `and lost it all... :c` : `ve hepsini kaybettin... :c`));
+function gamble(name, desc, build, run) {
+  EXTRA.push(name);
+  cmd(name, desc, build, run);
+}
+gamble('slot', 'Slot makinesi', stake, async (i) => {
+  const n = await takeBet(i), en = await isEn(i);
+  const faces = ['🍒', '🍋', '🔔', '⭐', '💎'], r = [pick(faces), pick(faces), pick(faces)];
+  const same = new Set(r).size, payout = same === 1 ? n * 10 : same === 2 ? n : 0;
+  await settle(i, n, payout);
+  const box = (cells, tail) => `**\`  ___SLOTS___  \`**\n\`|\` ${cells.join(' ')} \`|\` **${who(i)}** ${en ? 'bet' : 'bahis:'} 💵 **${money(n)}**\n\`|         |\` ${tail}\n\`|         |\``;
+  const roll = '🌀';
+  await spin(i, [box([roll, roll, roll], ''), box([r[0], roll, roll], ''), box([r[0], r[1], roll], ''), box(r, outcome(en, n, payout))]);
+});
+gamble('bahis', 'Yazı tura bahsi', opts(stake, opt('String', 'yuz', 'Seçim (varsayılan Yazı)', false, (o) => o.addChoices({ name: 'Yazı', value: 'Yazı' }, { name: 'Tura', value: 'Tura' }))), async (i) => {
+  const n = await takeBet(i), en = await isEn(i), choice = i.options.getString('yuz') || 'Yazı';
+  const side = pick(['Yazı', 'Tura']), payout = side === choice ? n * 2 : 0;
+  await settle(i, n, payout);
+  const label = (x) => (en ? (x === 'Yazı' ? 'heads' : 'tails') : x);
+  const head = `**${who(i)}** ${en ? 'spent' : 'yatırdı:'} 💵 **${money(n)}** ${en ? 'and chose' : '· seçim:'} **${label(choice)}**`;
+  await spin(i, [`${head}\n${en ? 'The coin spins' : 'Para dönüyor'}... 🔄`, `${head}\n${en ? 'The coin spins' : 'Para dönüyor'}... 🪙 ${label(side)}, ${outcome(en, n, payout)}`]);
+});
+gamble('rulet', 'Rulet', opts(stake, opt('String', 'renk', 'Renk', true, (o) => o.addChoices({ name: 'Kırmızı', value: 'kirmizi' }, { name: 'Siyah', value: 'siyah' }, { name: 'Yeşil', value: 'yesil' }))), async (i) => {
+  const n = await takeBet(i), en = await isEn(i), roll = rnd(0, 36);
+  const color = roll === 0 ? 'yesil' : roll % 2 ? 'kirmizi' : 'siyah', dot = { kirmizi: '🔴', siyah: '⚫', yesil: '🟢' };
+  const payout = color === i.options.getString('renk') ? n * (color === 'yesil' ? 14 : 2) : 0;
+  await settle(i, n, payout);
+  const ball = () => `🎡 ${dot.kirmizi}${dot.siyah}${dot.yesil}`.concat(` ⏩ **${rnd(0, 36)}**`);
+  await spin(i, [ball(), ball(), `🎡 ${dot[color]} **${roll}** · **${who(i)}** ${outcome(en, n, payout)}`]);
+});
+gamble('cark', 'Çarkıfelek', stake, async (i) => {
+  const n = await takeBet(i), en = await isEn(i);
+  const wheel = [0, 2, 0.5, 0, 3, 0.5, 0, 1.5], at = rnd(0, 7), payout = Math.floor(n * wheel[at]);
+  await settle(i, n, payout);
+  const view = (k) => `🎡 **${en ? 'WHEEL' : 'ÇARK'}**\n\`${[-2, -1].map((x) => `x${wheel[(k + x + 8) % 8]}`).join('  ')}\` ▶ **x${wheel[k]}** ◀ \`${[1, 2].map((x) => `x${wheel[(k + x) % 8]}`).join('  ')}\``;
+  await spin(i, [view((at + 5) % 8), view((at + 6) % 8), view((at + 7) % 8), `${view(at)}\n**${who(i)}** ${outcome(en, n, payout)}`]);
+});
+gamble('yaris', 'At yarışı', opts(stake, opt('Integer', 'at', 'Atın numarası (1-4)', true, (o) => o.setMinValue(1).setMaxValue(4))), async (i) => {
+  const n = await takeBet(i), en = await isEn(i), mine = i.options.getInteger('at'), winner = rnd(1, 4);
+  const payout = mine === winner ? n * 3 : 0;
+  await settle(i, n, payout);
+  const track = (p) => p.map((x, k) => `\`${k + 1}\` 🏁${'·'.repeat(10 - x)}🐎${'·'.repeat(x)}`).join('\n');
+  const step = (min, max) => [1, 2, 3, 4].map(() => rnd(min, max));
+  const end = step(6, 9); end[winner - 1] = 10;
+  await spin(i, [track([0, 0, 0, 0]), track(step(2, 4)), track(step(5, 7)), `${track(end)}\n🏆 **${winner}** · **${who(i)}** ${outcome(en, n, payout)}`]);
+});
+gamble('kazikazan', 'Kazı kazan', stake, async (i) => {
+  const n = await takeBet(i), en = await isEn(i), faces = ['🍀', '💰', '👑', '💣'];
+  const r = [pick(faces), pick(faces), pick(faces)], payout = new Set(r).size === 1 && r[0] !== '💣' ? n * 14 : new Set(r).size === 2 ? n : 0;
+  await settle(i, n, payout);
+  const card3 = (k) => `🎟️ ${r.map((x, j) => (j < k ? x : '⬜')).join(' ')}`;
+  await spin(i, [card3(0), card3(1), card3(2), `${card3(3)}\n**${who(i)}** ${outcome(en, n, payout)}`]);
+});
+
+/* ───────────── Dil seçimi ───────────── */
+const langPrompt = () => ({
+  embeds: [embed('🌍 Dil / Language', 'Sunucu dilini seçin · Choose the server language\n(Sunucuyu Yönet yetkisi / Manage Server permission)')],
+  components: [row(button('lang:tr', '🇹🇷 Türkçe'), button('lang:en', '🇬🇧 English', ButtonStyle.Secondary))],
+});
+const asked = new Set();
+async function askLanguage(g, channel) {
+  if ((await cfg(g)).lang || asked.has(g)) return;
+  asked.add(g);
+  await channel?.send(langPrompt()).catch(() => asked.delete(g));
+}
+async function setLanguage(g, lang) { await setCfg(g, { $set: { lang } }); }
+client.on(Events.GuildCreate, (guild) => dbReady && askLanguage(guild.id, guild.systemChannel).catch(console.error));
+STYLES.dil = ['🌍 Dil / Language', 0x5865f2];
+cmd('dil', 'Bot dilini seç / Choose language', opt('String', 'dil', 'Türkçe / English', true, (o) => o.addChoices({ name: 'Türkçe', value: 'tr' }, { name: 'English', value: 'en' })), async (i) => {
+  await need(i, P.ManageGuild);
+  const lang = i.options.getString('dil');
+  await setLanguage(i.guildId, lang);
+  await say(i, lang === 'en' ? '✅ Language set to English.' : '✅ Dil Türkçe olarak ayarlandı.');
+});
+
+/* ───────────── Başvuru sistemi ───────────── */
+const QUESTIONS = { tr: ['Adın ve yaşın?', 'Günde kaç saat aktifsin?', 'Daha önce yetkilik yaptın mı?', 'Neden seni seçmeliyiz?'], en: ['Your name and age?', 'Hours active per day?', 'Any previous staff experience?', 'Why should we pick you?'] };
+cmd('basvuru', 'Başvuru sistemi', (d) => sub(d, 'kur', 'Başvuru panelini kur', opts(
+  textChannel('panel'), textChannel('inceleme'), opt('Role', 'rol', 'Kabul edilene verilecek rol', false),
+  opt('String', 'sorular', '| ile ayır, en fazla 5 soru', false, (o) => o.setMaxLength(250)))), async (i) => {
+  await need(i, P.ManageGuild);
+  const role = i.options.getRole('rol'); if (role) checkRole(i, role);
+  const c = await cfg(i.guildId);
+  const questions = i.options.getString('sorular')?.split('|').map((x) => x.trim()).filter(Boolean) || QUESTIONS[c.lang === 'en' ? 'en' : 'tr'];
+  if (!questions.length || questions.length > 5 || questions.some((q) => q.length > 45)) fail('Sorular en fazla 45 karakter ve 5 adet olmalı.');
+  await setCfg(i.guildId, { $set: { appReview: i.options.getChannel('inceleme').id, appRole: role?.id || null, appQuestions: questions } });
+  await i.options.getChannel('panel').send(await loc(i.guildId, { embeds: [embed('📝 Başvuru', 'Başvurmak için butona bas.')], components: [row(button('app:apply', 'Başvur', ButtonStyle.Success))] }));
+  await say(i, '✅ Başvuru paneli gönderildi.');
+}, { admin: true, ephemeral: true });
+async function application(i, action, userId) {
+  const g = i.guildId, c = await cfg(g);
+  if (!c.appReview) fail('Başvuru sistemi ayarlanmamış.');
+  if (action === 'apply') {
+    if (await col('applications').findOne({ g, u: i.user.id, status: 'pending' })) fail('Zaten bekleyen bir başvurun var.');
+    const modal = new ModalBuilder().setCustomId('app:form').setTitle(c.lang === 'en' ? 'Application' : 'Başvuru');
+    modal.addComponents(c.appQuestions.map((q, n) => row(new TextInputBuilder().setCustomId(`q${n}`).setLabel(q).setStyle(TextInputStyle.Paragraph).setMaxLength(900).setRequired(true))));
+    return i.showModal(modal);
+  }
+  await i.deferReply({ flags: E });
+  if (action === 'form') {
+    if (await col('applications').findOne({ g, u: i.user.id, status: 'pending' })) fail('Zaten bekleyen bir başvurun var.');
+    const answers = embed('📝 Yeni Başvuru', `${i.user} (\`${i.user.id}\`)`);
+    answers.addFields(c.appQuestions.map((q, n) => ({ name: q, value: i.fields.getTextInputValue(`q${n}`) })));
+    await sendTo(i.guild, c.appReview, { embeds: [answers], components: [row(button(`app:ok:${i.user.id}`, 'Kabul Et', ButtonStyle.Success), button(`app:no:${i.user.id}`, 'Reddet', ButtonStyle.Danger))] }) || fail('Başvuru sistemi ayarlanmamış.');
+    await col('applications').insertOne({ g, u: i.user.id, status: 'pending' });
+    return say(i, '✅ Başvurun gönderildi.');
+  }
+  await need(i, P.ManageGuild, true);
+  const ok = action === 'ok';
+  await col('applications').findOneAndUpdate({ g, u: userId, status: 'pending' }, { $set: { status: ok ? 'accepted' : 'rejected' } }) || fail('Bu başvuru zaten sonuçlanmış.');
+  const m = await i.guild.members.fetch(userId).catch(() => null);
+  if (ok && m && c.appRole) {
+    const role = await i.guild.roles.fetch(c.appRole).catch(() => null);
+    if (role && !DANGEROUS.some((p) => role.permissions.has(p, false))) await m.roles.add(role).catch(console.error);
+  }
+  await m?.send(await loc(g, { content: `**${i.guild.name}** sunucusundaki başvurun ${ok ? 'kabul edildi! 🎉' : 'reddedildi.'}` })).catch(() => {});
+  await i.message.edit({ components: [] });
+  await say(i, ok ? '✅ Başvuru kabul edildi.' : '❌ Başvuru reddedildi.');
+}
+
+/* ───────────── Bot sahibi, soygun ve yönetim paneli ───────────── */
+const OWNER_ID = process.env.OWNER_ID || '1454190707521622313';
+STYLES.paraver = ['👑 Para Ver', 0xfee75c];
+cmd('paraver', 'Bot sahibi: sınırsız bakiye ver (kullanıcı boşsa herkese)', opts(
+  opt('Integer', 'miktar', 'Miktar', true, (o) => o.setMinValue(1).setMaxValue(1e12)), user(false)), async (i) => {
+  if (i.user.id !== OWNER_ID) fail('Bu komut yalnızca bot sahibine özel.');
+  const n = i.options.getInteger('miktar'), u = i.options.getUser('kullanici');
+  if (u?.bot) fail('Geçersiz alıcı.');
+  const ids = u ? [u.id] : (await i.guild.members.fetch()).filter((m) => !m.user.bot).map((m) => m.id);
+  for (const id of ids) { await member(i.guildId, id); await change(i.guildId, id, {}, { $inc: { cash: n } }); }
+  await log(i.guild, 'Bakiye verildi', `${i.user}: ${ids.length} kişiye ${n} 🪙`);
+  await say(i, u ? `✅ ${u} kullanıcısına ${n} 🪙 verildi.` : `✅ ${ids.length} kişiye ${n} 🪙 verildi.`);
+});
+STYLES.soy = ['🦹 Soygun', 0xed4245];
+cmd('soy', 'Birinin cüzdanından para çal (bankadaki para güvende)', user(), async (i) => {
+  const u = i.options.getUser('kullanici'), g = i.guildId, now = Date.now();
+  if (u.bot || u.id === i.user.id) fail('Bu kişiyi soyamazsın.');
+  const victim = await member(g, u.id);
+  await member(g, i.user.id);
+  if (victim.cash < 100) fail('Cüzdanında çalmaya değecek para yok (en az 100).');
+  await change(g, i.user.id, { robAt: { $not: { $gt: now - 3600000 } } }, { $set: { robAt: now } }) || fail('Saatte bir soygun yapabilirsin.');
+  if (Math.random() < 0.5) {
+    const loot = Math.floor(victim.cash * rnd(10, 40) / 100);
+    await change(g, u.id, { cash: { $gte: loot } }, { $inc: { cash: -loot } }) || fail('Parayı çoktan bankaya kaçırdı!');
+    await change(g, i.user.id, {}, { $inc: { cash: loot } });
+    return say(i, `💰 ${u} cüzdanından ${loot} 🪙 çaldın! Bankaya yatırılan para çalınamaz.`);
+  }
+  const mine = await member(g, i.user.id), fine = Math.floor(mine.cash * 0.1);
+  if (fine) await change(g, i.user.id, { cash: { $gte: fine } }, { $inc: { cash: -fine } });
+  return say(i, `🚓 Yakalandın! ${fine} 🪙 ceza ödedin.`);
+});
+
+const TOGGLES = { antiSpam: '🚫 Spam', antiLink: '🔗 Link', antiInvite: '✉️ Davet', swear: '🤬 Küfür', caps: '🔠 Caps', emojiSpam: '😶 Emoji', antiRaid: '🚨 Anti-Raid', antiNuke: '💣 Anti-Nuke', level: '📈 Level', nsfw: '🔞 18+' };
+async function panelView(i) {
+  const c = await cfg(i.guildId);
+  const e = embed('🎛️ Yönetim Paneli', 'Açmak veya kapatmak için butona bas. Yeşil = açık.');
+  if (i.user.id === OWNER_ID) e.addFields(
+    { name: '🖥️ Sunucular', value: `${client.guilds.cache.size}`, inline: true },
+    { name: '⏱️ Çalışma süresi', value: `${Math.floor(process.uptime() / 60)} dk`, inline: true },
+    { name: '🧠 RAM', value: `${Math.round(process.memoryUsage().rss / 1048576)} MB`, inline: true });
+  const buttons = Object.entries(TOGGLES).map(([key, label]) => button(`panel:${key}`, label, c[key] ? ButtonStyle.Success : ButtonStyle.Secondary));
+  return { embeds: [e], components: [row(...buttons.slice(0, 5)), row(...buttons.slice(5))] };
+}
+cmd('panel', 'Bot yönetim paneli', null, async (i) => {
+  await need(i, P.ManageGuild);
+  await i.editReply(await panelView(i));
+}, { ephemeral: true, admin: true });
+async function panelToggle(i, key) {
+  await i.deferUpdate();
+  if (!Object.hasOwn(TOGGLES, key)) return;
+  await need(i, key === 'antiNuke' ? P.Administrator : P.ManageGuild);
+  const value = !(await cfg(i.guildId))[key];
+  await setCfg(i.guildId, { $set: { [key]: value } });
+  await log(i.guild, 'Panel', `${i.user}: ${TOGGLES[key]} ${value ? 'açıldı' : 'kapatıldı'}`);
+  await i.editReply(await panelView(i));
+}
+
 /* ───────────── N! ön ekli komutlar ───────────── */
 const PREFIX = 'n!';
 const PREFIXED = new Set(['yardim', 'ping', 'zar', 'yazitura', '8top', 'saka', 'tkm', 'sec', 'ask-olc', 'avatar', 'kullanici', 'sunucu', 'afk', 'rep', 'hatirlat',
   'bakiye', 'gunluk', 'calis', 'yatir', 'cek', 'transfer', 'bahis', 'slot', 'seviye', 'siralama']);
-[...EXTRA, 'spamengel', 'linkengel', 'davetengel', 'capsengel', 'emojiengel', 'antinuke', 'kufurengel', 'hesapyasi', 'guvenlik'].forEach((n) => PREFIXED.add(n));
+[...EXTRA, 'spamengel', 'linkengel', 'davetengel', 'capsengel', 'emojiengel', 'antinuke', 'kufurengel', 'hesapyasi', 'guvenlik', 'dil', 'paraver', 'soy', 'panel'].forEach((n) => PREFIXED.add(n));
 const plain = (t) => t.toLocaleLowerCase('tr').replace(/[ışğçöü]/g, (c) => ({ ı: 'i', ş: 's', ğ: 'g', ç: 'c', ö: 'o', ü: 'u' })[c]);
+// İngilizce komut adları (N! için takma ad, İngilizce Discord istemcisinde slash adı)
+const ENGLISH = { yardim: 'help', ping: 'ping', zar: 'dice', yazitura: 'flip', '8top': '8ball', saka: 'joke', tkm: 'rps', sec: 'choose', 'ask-olc': 'love', avatar: 'avatar', kullanici: 'userinfo', sunucu: 'serverinfo', afk: 'afk', rep: 'rep', hatirlat: 'remind',
+  bakiye: 'balance', gunluk: 'daily', calis: 'work', yatir: 'deposit', cek: 'withdraw', transfer: 'give', bahis: 'cf', slot: 'slots', seviye: 'level', siralama: 'top', market: 'shop', haftalik: 'weekly', balik: 'fish', maden: 'mine', avlan: 'hunt', dilen: 'beg',
+  rulet: 'roulette', cark: 'wheel', yaris: 'race', kazikazan: 'scratch', dil: 'language', basvuru: 'application', cekilis: 'giveaway', ayar: 'settings', yetkili: 'staff', kilit: 'lock', yavasmod: 'slowmode', muzik: 'music', oneri: 'suggest', anket: 'poll', tepkirol: 'reactionrole', ozelkomut: 'customcommand', duyuru: 'announce', rol: 'role',
+  'rol-bilgi': 'roleinfo', 'kanal-bilgi': 'channelinfo', 'sunucu-resmi': 'servericon', 'uye-sayisi': 'membercount', roller: 'roles', botbilgi: 'botinfo', davet: 'invite', saat: 'time', guvenlik: 'security', kufurengel: 'swearfilter', spamengel: 'antispam', linkengel: 'antilink', davetengel: 'antiinvite', capsengel: 'anticaps', emojiengel: 'antiemoji', hesapyasi: 'accountage',
+  soz: 'quote', bilgi: 'fact', tavsiye: 'advice', iltifat: 'compliment', fal: 'fortune', motivasyon: 'motivate', bilmece: 'riddle', hangisi: 'wyr', saril: 'hug', tokat: 'slap', cak: 'highfive', durt: 'poke', alkisla: 'clap', selam: 'hello', cay: 'tea', kahve: 'coffee',
+  'sans-olc': 'luck', 'havali-olc': 'cool', 'enerji-olc': 'energy', ters: 'reverse', buyuk: 'upper', kucuk: 'lower', aralikli: 'space', emojiyazi: 'emojify', 'say-kelime': 'wordcount', hesapla: 'calc', duello: 'duel', sayitahmin: 'guess', paraver: 'addmoney', soy: 'rob' };
+const ALIASES = new Map([...Object.entries(ENGLISH).map(([t, e]) => [e, t]), ['s', 'slot'], ['bal', 'bakiye']]);
+// Discord'un 100 slash komutu sınırı için bunlar yalnızca N! ile çalışır
+const PREFIX_ONLY = new Set(['soz', 'bilgi', 'tavsiye', 'iltifat', 'fal', 'motivasyon', 'bilmece', 'hangisi', 'saril', 'tokat', 'cak', 'durt', 'alkisla', 'selam', 'cay', 'kahve', 'ters', 'buyuk', 'kucuk', 'aralikli', 'emojiyazi', 'say-kelime', 'hesapla']);
+function slashList() {
+  return [...commands.values()].filter((c) => !PREFIX_ONLY.has(c.data.name)).map((c) => {
+    const en = ENGLISH[c.data.name];
+    if (en) c.data.setNameLocalizations({ 'en-US': en, 'en-GB': en }).setDescriptionLocalizations({ 'en-US': `${en} command`, 'en-GB': `${en} command` });
+    return c.data.toJSON();
+  });
+}
 const prefixCooldown = new Map();
 
 // Slash komutunun seçenek tanımını kullanarak yazılan argümanları doğrular
@@ -963,7 +1597,8 @@ async function parseArgs(m, data, words) {
     const raw = rest ? words.splice(0).join(' ') : words.shift();
     if (!raw) { if (d.required) fail(usage); continue; }
     if (d.choices) {
-      const c = d.choices.find((x) => plain(x.name) === plain(raw) || plain(String(x.value)) === plain(raw));
+      const side = d.name === 'yuz' && { h: 'yazi', heads: 'yazi', t: 'tura', tails: 'tura' }[plain(raw)];
+      const c = d.choices.find((x) => plain(x.name) === (side || plain(raw)) || plain(String(x.value)) === (side || plain(raw)));
       if (!c) fail(`${d.name} şunlardan biri olmalı: ${d.choices.map((x) => x.name).join(', ')}`);
       values[d.name] = c.value;
     } else if (d.type === 4) {
@@ -989,9 +1624,10 @@ async function runPrefix(m) {
     return true;
   }
   const words = m.content.slice(PREFIX.length).trim().split(/\s+/);
-  const name = plain(words.shift() || '');
+  const typed = plain(words.shift() || '');
+  const name = ALIASES.get(typed) || typed;
   if (!PREFIXED.has(name)) {
-    const own = (await cfg(m.guildId)).custom?.find((x) => x.name === name);
+    const own = (await cfg(m.guildId)).custom?.find((x) => x.name === typed);
     if (!own) return false;
     await m.reply({ embeds: [embed(`🧩 ${own.name}`, own.reply)] }).catch(console.error);
     return true;
@@ -999,7 +1635,11 @@ async function runPrefix(m) {
   const key = `${m.guildId}:${m.author.id}`;
   if (Date.now() - (prefixCooldown.get(key) || 0) < 2000) return true;
   prefixCooldown.set(key, Date.now());
-  const reply = (p) => m.reply(p);
+  let sent; // animasyonlu komutlar aynı mesajı düzenler
+  const reply = async (p) => {
+    const payload = await loc(m.guildId, p);
+    return sent ? sent.edit(payload) : (sent = await m.reply(payload));
+  };
   try {
     const c = commands.get(name), values = await parseArgs(m, c.data, words);
     const get = (k) => values[k] ?? null;
@@ -1013,6 +1653,7 @@ async function runPrefix(m) {
     if (!(err instanceof Uyari)) console.error('N! komut hatası:', err);
     await reply({ embeds: [oops(m.author, err instanceof Uyari ? err.message : 'Komut çalıştırılamadı.')] }).catch(console.error);
   }
+  await askLanguage(m.guildId, m.channel);
   return true;
 }
 async function sendReminders() {
@@ -1021,18 +1662,32 @@ async function sendReminders() {
     await col('reminders').deleteOne({ _id: r._id });
     const payload = { content: `⏰ <@${r.u}> Hatırlatma: ${r.text}`, allowedMentions: { users: [r.u] } };
     const ch = await client.channels.fetch(r.c).catch(() => null);
-    const sent = await ch?.send(payload).catch(() => null);
+    const sent = await ch?.send(await loc(r.g, payload)).catch(() => null);
     if (!sent) await client.users.send(r.u, payload).catch(() => {});
   }
 }
 
 /* ───────────── Etkileşimler ───────────── */
 client.on(Events.InteractionCreate, async (i) => {
-  if (!i.inCachedGuild() || !(i.isChatInputCommand() || i.isButton())) return;
+  if (!i.inCachedGuild() || !(i.isChatInputCommand() || i.isButton() || i.isModalSubmit())) return;
   try {
     if (!dbReady) fail('Bot henüz hazır değil.');
+    // Tüm cevaplar sunucu diline çevrilir
+    const isLang = (await cfg(i.guildId)).lang === 'en';
+    if (isLang) for (const method of ['reply', 'editReply', 'followUp']) {
+      const original = i[method]?.bind(i);
+      if (original) i[method] = (p) => original(translate(p));
+    }
+    if (i.isModalSubmit()) return void await application(i, 'form');
     if (i.isButton()) {
-      const [kind, arg] = i.customId.split(':');
+      const [kind, arg, extra] = i.customId.split(':');
+      if (kind === 'lang') {
+        await need(i, P.ManageGuild);
+        await setLanguage(i.guildId, arg);
+        return void await i.update({ embeds: [embed('🌍 Dil / Language', arg === 'en' ? '✅ Language set to English. Change it with /dil.' : '✅ Dil Türkçe. /dil ile değiştirebilirsin.')], components: [] });
+      }
+      if (kind === 'panel') return void await panelToggle(i, arg);
+      if (kind === 'app') return void await application(i, arg, extra);
       if (kind === 'ticket') await (arg === 'open' ? ticketOpen(i) : ticketClose(i));
       else if (kind === 'gw') await gwJoin(i, arg);
       else if (kind === 'sug') await vote(i, arg);
@@ -1042,6 +1697,7 @@ client.on(Events.InteractionCreate, async (i) => {
     if (!c) return;
     await i.deferReply(c.ephemeral ? { flags: E } : {});
     await c.run(i);
+    if (i.commandName !== 'dil') await askLanguage(i.guildId, i.channel);
   } catch (err) {
     const known = err instanceof Uyari;
     if (!known) console.error('Etkileşim hatası:', err);
@@ -1090,7 +1746,7 @@ async function guard(m, isEdit) {
   }
   if (!why) return false;
   await m.delete().catch(() => {});
-  const warn = await m.channel.send({ embeds: [embed('🛡️ Koruma', `${m.author}, ${why} engellendi.`, 0xed4245)] }).catch(() => null);
+  const warn = await m.channel.send(await loc(m.guildId, { embeds: [embed('🛡️ Koruma', `${m.author}, ${why} engellendi.`, 0xed4245)] })).catch(() => null);
   if (warn) setTimeout(() => warn.delete().catch(() => {}), 5000);
   await log(m.guild, 'Koruma', `${m.author} — ${why} (${m.channel})`);
   return true;
@@ -1101,7 +1757,7 @@ client.on(Events.MessageCreate, async (m) => {
   const g = m.guildId;
   if (await col('members').findOne({ g, u: m.author.id, afk: { $exists: true } })) {
     await change(g, m.author.id, {}, { $unset: { afk: '' } });
-    await m.reply({ embeds: [embed('👋 Tekrar hoş geldin', 'AFK modun kapatıldı.', 0x57f287)] });
+    await m.reply(await loc(g, { embeds: [embed('👋 Tekrar hoş geldin', 'AFK modun kapatıldı.', 0x57f287)] }));
   }
   if (m.mentions.users.size) {
     const away = await col('members').find({ g, u: { $in: [...m.mentions.users.keys()].slice(0, 5) }, afk: { $exists: true } }).toArray();
@@ -1112,7 +1768,7 @@ client.on(Events.MessageCreate, async (m) => {
     await member(g, m.author.id);
     const gain = rnd(15, 25), now = Date.now();
     const d = await change(g, m.author.id, { lastXp: { $lte: now - 60000 } }, { $inc: { xp: gain }, $set: { lastXp: now } });
-    if (d && levelOf(d.xp) > levelOf(d.xp - gain)) await m.channel.send({ embeds: [embed('🎉 Seviye Atladın!', `${m.author}, **${levelOf(d.xp)}. seviyeye** ulaştın!`, 0xfee75c).setThumbnail(m.author.displayAvatarURL())] });
+    if (d && levelOf(d.xp) > levelOf(d.xp - gain)) await m.channel.send(await loc(g, { embeds: [embed('🎉 Seviye Atladın!', `${m.author}, **${levelOf(d.xp)}. seviyeye** ulaştın!`, 0xfee75c).setThumbnail(m.author.displayAvatarURL())] }));
   }
 });
 client.on(Events.MessageUpdate, async (old, m) => {
@@ -1193,8 +1849,11 @@ client.on(Events.VoiceStateUpdate, (old) => {
 /* ───────────── Başlatma ve hata yakalama ───────────── */
 client.once(Events.ClientReady, async () => {
   console.log(`Giriş yapıldı: ${client.user.tag}`);
+  client.user.setActivity({ name: 'komutlar', state: 'n!yardım | n!help', type: ActivityType.Custom });
+  await client.application.edit({ description: '🤖 Çok amaçlı bot · Multipurpose bot\n📖 n!yardım | n!help\n🎰 n!s all | n!cf all\n🌍 /dil' })
+    .catch((e) => console.error('Profil açıklaması güncellenemedi:', e.message));
   try {
-    const list = [...commands.values()].map((c) => c.data.toJSON());
+    const list = slashList();
     await client.application.commands.set(list, GUILD_ID || undefined);
     console.log(`${list.length} slash komutu kaydedildi.`);
   } catch (err) { console.error('Komut kaydı başarısız:', err); }
@@ -1228,4 +1887,4 @@ async function main() {
   await client.login(DISCORD_TOKEN);
 }
 if (require.main === module) main().catch((e) => { console.error('Başlatılamadı:', e.message); process.exit(1); });
-module.exports = { client, commands, initDb, runPrefix, col, hasSwear, cfg };
+module.exports = { client, commands, initDb, runPrefix, col, hasSwear, cfg, setCfg, english, slashList };
